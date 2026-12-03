@@ -9,7 +9,8 @@ import { buildGroups, autoItems, assignPorts, rackLinks, modelInfo, sizeOf } fro
 export const DEFAULT_SETTINGS = {
   ceilingH: 3.0,      // svetlá výška stropu
   slab: 0.3,          // hrúbka stropnej dosky
-  trayH: 2.8,         // káblový žľab nad podlahou
+  suspH: 2.7,         // podhľad (zavesený strop)
+  trayH: 2.85,        // káblový žľab nad podhľadom
   trunkH: 0.1,        // lišta nad podlahou
   outletH: 0.3,       // zásuvka nad podlahou
   maxLink: 90,        // limit Cat6 permanent link (m)
@@ -106,7 +107,7 @@ function nearestWall(p, room) {
     { d: p.x - room.x,              pos: { x: room.x, z: p.z },          n: { x: 1, z: 0 },  axis: 'z' },
     { d: room.x + room.w - p.x,     pos: { x: room.x + room.w, z: p.z }, n: { x: -1, z: 0 }, axis: 'z' }
   ].sort((a, b) => a.d - b.d)[0];
-  const inset = 0.06;
+  const inset = 0.0; // trasa ide vnútri steny, zásuvka sa kreslí na povrchu
   return { x: c.pos.x + c.n.x * inset, z: c.pos.z + c.n.z * inset, n: c.n, axis: c.axis };
 }
 
@@ -244,7 +245,7 @@ export function buildModel(building, cablingIn = {}) {
       // Ukončenie kábla (zásuvka)
       let outlet;
       if (t.mount === 'ceiling') {
-        outlet = { x: c.x, z: c.z, h: S.ceilingH - 0.05, kind: 'strop', n: null };
+        outlet = { x: c.x, z: c.z, h: S.suspH, kind: 'strop', n: null };
       } else {
         const room = d.room || f.rooms.slice().sort((a, b) => Math.hypot(center(a).x - c.x, center(a).z - c.z) - Math.hypot(center(b).x - c.x, center(b).z - c.z))[0];
         const w = room ? nearestWall(c, room) : { x: c.x, z: c.z, n: { x: 0, z: 1 }, axis: 'x' };

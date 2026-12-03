@@ -5,6 +5,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/PointerLockControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import * as MD from './models.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { buildModel, NET_TYPES, CABLE_GROUPS, ROUTE_MODES, LEGEND } from './cabling.js';
 import { CATALOG, UPLINK_KINDS, modelInfo, sizeOf, findFreeU, moveItem } from './rack.js';
 
@@ -25,28 +32,60 @@ const $ = id => document.getElementById(id);
 const vp = $('viewport3d');
 
 // ---------- Three.js základ ----------
+let quality = 'high';
+try { quality = localStorage.getItem('fp3d-quality') || 'high'; } catch (e) {}
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.shadowMap.enabled = false;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.9;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 vp.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 500);
 camera.position.set(20, 25, 30);
 
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+scene.environmentIntensity = 0.6;
+
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.enableDamping = true;
-orbit.dampingFactor = 0.12;
+orbit.dampingFactor = 0.08;
+orbit.rotateSpeed = 0.7;
+orbit.zoomSpeed = 0.8;
 orbit.maxPolarAngle = Math.PI * 0.495;
 orbit.screenSpacePanning = true;
 
 const walk = new PointerLockControls(camera, renderer.domElement);
+walk.pointerSpeed = 0.7;
 
-const hemi = new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.1);
+const hemi = new THREE.HemisphereLight(0xffffff, 0xb8c0cc, 0.55);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-sun.position.set(-20, 40, 15);
-scene.add(sun);
+const sun = new THREE.DirectionalLight(0xfff6ea, 1.5);
+sun.position.set(-8, 30, 10);
+sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
+
+// post-processing (tieňovanie v rohoch) – len vo vysokej kvalite
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const gtao = new GTAOPass(scene, camera, 800, 600);
+gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1.5, scale: 1.0, samples: 12 });
+gtao.blendIntensity = 0.85;
+composer.addPass(gtao);
+composer.addPass(new OutputPass());
+
+function applyQuality() {
+  const hi = quality === 'high';
+  renderer.setPixelRatio(hi ? Math.min(window.devicePixelRatio, 2) : 1);
+  renderer.shadowMap.enabled = hi;
+  sun.castShadow = hi;
+  const b = $('qualityBtn');
+  if (b) b.textContent = hi ? '⚙ Vysoká' : '⚙ Nízka';
+  resize();
+}
 
 let root = new THREE.Group();
 scene.add(root);
@@ -54,6 +93,7 @@ const pickables = [];
 const cableObjs = new Map();     // key -> { group, mat, cable }
 const roomLabels = [];           // { el, pos }
 const wallBoxes = [];            // steny pre kolízie pri chodení
+const ceilings = [];             // podhľady (viditeľné pri chodení)
 const labelLayer = document.createElement('div');
 labelLayer.className = 'label-layer';
 Object.assign(labelLayer.style, { position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: 1, overflow: 'hidden' });
@@ -148,6 +188,7 @@ function clearRoot() {
   cableObjs.clear();
   roomLabels.length = 0;
   wallBoxes.length = 0;
+  ceilings.length = 0;
   labelLayer.innerHTML = '';
 }
 
@@ -155,11 +196,19 @@ function rebuildAll(frame = false) {
   const P = palette();
   scene.background = new THREE.Color(P.bg);
   clearRoot();
+  MD.initMaterials(isDark());
+  const fb = floorBounds(visibleFloors()[0]);
+  const ext = fb.size * 0.75 + 4;
+  sun.target.position.set(fb.cx, visibleFloors()[0].elev, fb.cz);
+  sun.position.set(fb.cx - 8, visibleFloors()[0].elev + 30, fb.cz + 10);
+  Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 80 });
+  sun.shadow.camera.updateProjectionMatrix();
   const S = st.model.settings;
   visibleFloors().forEach(f => buildFloor(f, P, S));
   buildBackbone(P);
   applyXray();
   applySelectionLook();
+  updateCeilings();
   renderRoomList();
   renderBottom();
   renderDetail();
@@ -168,31 +217,77 @@ function rebuildAll(frame = false) {
   if (frame) frameView(st.view === 'walk' ? 'orbit' : st.view, false);
 }
 
+function mixColor(a, b, t) { return new THREE.Color(a).lerp(new THREE.Color(b), t).getStyle(); }
+
 function buildFloor(f, P, S) {
   const g = new THREE.Group();
   g.position.y = f.elev;
   g.userData.floor = f;
   root.add(g);
   const b = floorBounds(f);
+  const Mt = MD.mats();
 
-  // Podlahová doska
-  const slab = placeBox(g, b.x0 - 0.6, -0.12, b.z0 - 0.6, b.x1 - b.x0 + 1.2, 0.1, b.z1 - b.z0 + 1.2, P.slab);
-  slab.userData.isSlab = true;
+  // zem a podlahová doska
+  if (f.index === 0 || st.floor !== 'all') {
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: mixColor(P.bg, isDark() ? '#000000' : '#9aa4b2', 0.12), roughness: 1 }));
+    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.13; ground.receiveShadow = true;
+    g.add(ground);
+  }
+  const slabM = new THREE.MeshStandardMaterial({ color: isDark() ? '#3d434e' : '#d4d8de', roughness: 0.9 });
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(b.x1 - b.x0 + 0.5, 0.12, b.z1 - b.z0 + 0.5), slabM);
+  slab.position.set(b.cx, -0.06, b.cz); slab.receiveShadow = true; slab.castShadow = true;
+  g.add(slab);
 
-  // Miestnosti – farebná podlaha + popis
+  // chodba: vinyl po celom pôdoryse (miestnosti majú vlastnú podlahu navrchu)
+  const ctex = MD.floorTexture('tiles', '').clone(); ctex.needsUpdate = true;
+  ctex.repeat.set((b.x1 - b.x0) / 0.5, (b.z1 - b.z0) / 0.5);
+  const corr = new THREE.Mesh(new THREE.PlaneGeometry(b.x1 - b.x0, b.z1 - b.z0), new THREE.MeshStandardMaterial({ map: ctex, color: isDark() ? '#7d8592' : '#d9dde3', roughness: 0.4 }));
+  corr.rotation.x = -Math.PI / 2; corr.position.set(b.cx, 0.001, b.cz); corr.receiveShadow = true;
+  g.add(corr);
+
+  // podhľad + svietidlá po celom podlaží (viditeľné zdola, pri chodení)
+  {
+    const cg = new THREE.Group();
+    const W = b.x1 - b.x0, D = b.z1 - b.z0;
+    const ct = Mt.ceiling.map.clone(); ct.needsUpdate = true; ct.repeat.set(W / 0.6, D / 0.6);
+    const cm = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: ct, roughness: 0.95, color: '#f7f7f5' }));
+    cm.rotation.x = Math.PI / 2; cm.position.set(b.cx, S.suspH, b.cz);
+    cg.add(cm);
+    const nx = Math.max(1, Math.round(W / 2.4)), nz = Math.max(1, Math.round(D / 2.4));
+    const lights = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.58, 0.58), Mt.lightPanel, nx * nz);
+    const tmp = new THREE.Object3D();
+    let k = 0;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      tmp.position.set(b.x0 + (i + 0.5) * W / nx, S.suspH - 0.003, b.z0 + (j + 0.5) * D / nz);
+      tmp.rotation.set(Math.PI / 2, 0, 0); tmp.updateMatrix();
+      lights.setMatrixAt(k++, tmp.matrix);
+    }
+    cg.add(lights);
+    g.add(cg);
+    ceilings.push(cg);
+  }
+
+  // Miestnosti – podlaha podľa typu + popis
   f.rooms.forEach(r => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(r.w, r.d), new THREE.MeshStandardMaterial({ color: r.color, transparent: true, opacity: isDark() ? 0.32 : 0.22, roughness: 1, depthWrite: false }));
+    const fk = MD.floorKind(r.name);
+    const tint = mixColor(isDark() ? '#5b626e' : '#e4e7eb', r.color, isDark() ? 0.22 : 0.18);
+    const tex = MD.floorTexture(fk.kind, fk.kind === 'carpet' ? tint : '').clone();
+    tex.needsUpdate = true;
+    tex.repeat.set(r.w / fk.size, r.d / fk.size);
+    const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: fk.kind === 'tiles' ? 0.35 : fk.kind === 'raised' ? 0.5 : 0.95, color: fk.kind === 'carpet' ? '#ffffff' : (isDark() ? '#8a919c' : '#ffffff') });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(r.w, r.d), mat);
     m.rotation.x = -Math.PI / 2;
-    m.position.set(r.x + r.w / 2, 0.005, r.z + r.d / 2);
+    m.position.set(r.x + r.w / 2, 0.002, r.z + r.d / 2);
+    m.receiveShadow = true;
     m.userData.room = { room: r, floor: f };
     g.add(m);
     pickables.push(m);
     const el = document.createElement('div');
     el.className = 'room-label';
     el.textContent = r.name;
-    Object.assign(el.style, { position: 'absolute', transform: 'translate(-50%,-50%)', fontSize: '10.5px', fontWeight: '600', color: P.label, background: isDark() ? 'rgba(42,47,56,.72)' : 'rgba(255,255,255,.78)', padding: '1px 5px', borderRadius: '4px', whiteSpace: 'nowrap' });
     labelLayer.appendChild(el);
     roomLabels.push({ el, pos: new THREE.Vector3(r.x + r.w / 2, f.elev + 0.05, r.z + r.d / 2) });
+
   });
 
   // Steny s otvormi pre dvere
@@ -202,26 +297,53 @@ function buildFloor(f, P, S) {
   f.devices.forEach(d => buildDevice(g, f, d, P, S));
   buildRack(g, f, P);
 
-  // Káblový žľab po chodbe
+  // Káblový rebríkový žľab po chodbe + závesy
   const xs = f.endpoints.map(e => e.x + e.w / 2).concat([f.rack.x + f.rack.w / 2]);
-  if (xs.length) {
-    const tx0 = Math.min(...xs) - 0.3, tx1 = Math.max(...xs) + 0.3;
-    const trayMat = { mat: { metalness: 0.1, roughness: 0.6 } };
-    placeBox(g, tx0, S.trayH - 0.05, f.trunkZ - 0.17, tx1 - tx0, 0.01, 0.34, P.tray, trayMat);
-    placeBox(g, tx0, S.trayH - 0.05, f.trunkZ - 0.17, tx1 - tx0, 0.07, 0.01, P.tray, trayMat);
-    placeBox(g, tx0, S.trayH - 0.05, f.trunkZ + 0.16, tx1 - tx0, 0.07, 0.01, P.tray, trayMat);
-  }
+  if (xs.length) buildTray(g, Math.min(...xs) - 0.3, Math.max(...xs) + 0.3, f.trunkZ, S);
 
   // Káble
   st.model.cables.filter(c => c.floor === f).forEach(c => buildCable(g, c, P));
 
   // Predlžovačky
   st.model.powerStrips.filter(p => p.floor === f).forEach(p => {
-    const len = p.size === 3 ? 0.25 : p.size === 5 ? 0.36 : 0.5;
-    const s = placeBox(g, p.x - len / 2, 0.0, p.z - 0.03, len, 0.045, 0.06, '#f8fafc');
-    s.userData.strip = p;
-    placeBox(g, p.x + len / 2 - 0.03, 0.045, p.z - 0.015, 0.02, 0.006, 0.03, '#ef4444');
+    const t = p.table;
+    const m = MD.powerStrip(p.size);
+    const alongX = t.w >= t.d;
+    m.position.set(p.x, 0, p.z);
+    m.rotation.y = alongX ? 0 : Math.PI / 2;
+    m.traverse(o => { o.userData.strip = p; });
+    g.add(m);
   });
+}
+
+function buildTray(g, x0, x1, z, S) {
+  const Mt = MD.mats();
+  const L = x1 - x0, W = 0.3, y = S.trayH - 0.04;
+  [-1, 1].forEach(side => {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(L, 0.06, 0.012), Mt.tray);
+    rail.position.set(x0 + L / 2, y + 0.03, z + side * W / 2);
+    rail.castShadow = true;
+    g.add(rail);
+  });
+  const n = Math.floor(L / 0.3);
+  const rungs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.025, 0.01, W), Mt.tray, n);
+  const tmp = new THREE.Object3D();
+  for (let i = 0; i < n; i++) { tmp.position.set(x0 + 0.15 + i * 0.3, y + 0.005, z); tmp.updateMatrix(); rungs.setMatrixAt(i, tmp.matrix); }
+  g.add(rungs);
+  const hn = Math.floor(L / 1.5) + 1;
+  const rods = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.005, 0.005, S.ceilingH - y, 6), Mt.rod, hn * 2);
+  const bars = new THREE.InstancedMesh(new THREE.BoxGeometry(0.04, 0.02, W + 0.08), Mt.rod, hn);
+  for (let i = 0; i < hn; i++) {
+    const x = x0 + Math.min(L - 0.05, 0.05 + i * 1.5);
+    [-1, 1].forEach((side, k) => { tmp.position.set(x, y + (S.ceilingH - y) / 2, z + side * (W / 2 + 0.03)); tmp.updateMatrix(); rods.setMatrixAt(i * 2 + k, tmp.matrix); });
+    tmp.position.set(x, y - 0.012, z); tmp.updateMatrix(); bars.setMatrixAt(i, tmp.matrix);
+  }
+  g.add(rods, bars);
+}
+
+function updateCeilings() {
+  const on = st.view === 'walk' && !st.xray;
+  ceilings.forEach(c => { c.visible = on; });
 }
 
 const DOOR_BROWN = '#8b5a2b', DOOR_FRAME = '#5c3a1e';
@@ -237,22 +359,34 @@ function doorSpan(d, axis) {
 function buildWalls(g, f, P, S) {
   const doors = f.devices.filter(d => d.kind === 'DOOR' || d.kind === 'DOOR2');
   const T = 0.1, H = S.ceilingH, DH = 2.1;
-  const mat = new THREE.MeshStandardMaterial({ color: P.wall, roughness: 0.95, transparent: true, opacity: 1 });
+  const Mt = MD.mats();
+  const wallMats = [Mt.wall, Mt.wall, Mt.wallCap, Mt.wall, Mt.wall, Mt.wall];
   const ghostMat = new THREE.MeshStandardMaterial({ color: '#ef4444', transparent: true, opacity: 0.18, depthWrite: false });
-  const add = (x, z, w, d, y0, y1, piece, m = mat) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, y1 - y0, d), m);
+  const add = (x, z, w, d, y0, y1, piece, ghost = false) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, y1 - y0, d), ghost ? ghostMat : wallMats);
     mesh.position.set(x + w / 2, y0 + (y1 - y0) / 2, z + d / 2);
-    mesh.userData.wall = m === mat;
+    mesh.castShadow = !ghost; mesh.receiveShadow = !ghost;
+    mesh.userData.wall = !ghost;
     mesh.userData.wallPiece = { piece, floor: f };
     g.add(mesh);
     if (st.editWalls) pickables.push(mesh);
-    if (y0 === 0 && m === mat) wallBoxes.push({ f, x0: x, x1: x + w, z0: z, z1: z + d });
+    if (!ghost && y0 === 0) {
+      wallBoxes.push({ f, x0: x, x1: x + w, z0: z, z1: z + d });
+      // sokel na oboch stranách
+      const horiz = w > d;
+      [-1, 1].forEach(sd => {
+        const bb = new THREE.Mesh(new THREE.BoxGeometry(horiz ? w : 0.012, 0.08, horiz ? 0.012 : d), Mt.baseboard);
+        bb.position.set(x + w / 2 + (horiz ? 0 : sd * (w / 2 + 0.006)), 0.04, z + d / 2 + (horiz ? sd * (d / 2 + 0.006) : 0));
+        bb.userData.wall = true;
+        g.add(bb);
+      });
+    }
   };
-  const box2 = (axis, c, a, b, y0, y1, piece, m) => axis === 'x' ? add(a, c - T / 2, b - a, T, y0, y1, piece, m) : add(c - T / 2, a, T, b - a, y0, y1, piece, m);
+  const box2 = (axis, c, a, b, y0, y1, piece, ghost) => axis === 'x' ? add(a, c - T / 2, b - a, T, y0, y1, piece, ghost) : add(c - T / 2, a, T, b - a, y0, y1, piece, ghost);
 
   f.walls.forEach(p => {
     if (!p.keep) {
-      if (st.editWalls) box2(p.axis, p.c, p.a, p.b, 0, H, p, ghostMat);
+      if (st.editWalls) box2(p.axis, p.c, p.a, p.b, 0, H, p, true);
       return;
     }
     const gaps = [];
@@ -276,13 +410,12 @@ function buildWalls(g, f, P, S) {
 }
 
 function buildDoor(g, axis, c, a, b, dbl, DH) {
-  const frameM = new THREE.MeshStandardMaterial({ color: DOOR_FRAME, roughness: 0.7 });
-  const leafM = new THREE.MeshStandardMaterial({ color: DOOR_BROWN, roughness: 0.6 });
-  const handleM = new THREE.MeshStandardMaterial({ color: '#d1d5db', metalness: 0.6, roughness: 0.3 });
+  const frameM = MD.mats().doorFrame, leafM = MD.mats().woodDark, handleM = MD.mats().metal;
   const F = 0.05, T = 0.12;
   const at = (u, y, w, h, dep, m) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(axis === 'x' ? w : dep, h, axis === 'x' ? dep : w), m);
     if (axis === 'x') mesh.position.set(u, y, c); else mesh.position.set(c, y, u);
+    mesh.castShadow = true;
     g.add(mesh);
   };
   // zárubňa
@@ -294,9 +427,10 @@ function buildDoor(g, axis, c, a, b, dbl, DH) {
   leaves.forEach(([hinge, w, dir]) => {
     const pivot = new THREE.Group();
     if (axis === 'x') pivot.position.set(hinge, 0, c); else pivot.position.set(c, 0, hinge);
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w, DH - F - 0.01, 0.04), leafM);
+    const leaf = new THREE.Mesh(new RoundedBoxGeometry(w, DH - F - 0.01, 0.04, 2, 0.008), leafM);
+    leaf.castShadow = true;
     leaf.position.set(dir * w / 2, (DH - F) / 2, 0);
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 0.07), handleM);
+    const handle = new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.02, 0.08, 2, 0.008), handleM);
     handle.position.set(dir * (w - 0.1), 1.05, 0);
     pivot.add(leaf, handle);
     // otočenie: pre os x je krídlo pozdĺž X, pre os z ho najprv otočíme do Z
@@ -306,124 +440,177 @@ function buildDoor(g, axis, c, a, b, dbl, DH) {
   });
 }
 
+function roomAt(f, x, z) {
+  return f.rooms.find(r => x >= r.x - 0.01 && x <= r.x + r.w + 0.01 && z >= r.z - 0.01 && z <= r.z + r.d + 0.01) || null;
+}
+/** Najbližšia (existujúca) stena: bod na jej povrchu a normála do miestnosti. */
+function wallMount(f, x, z) {
+  const r = roomAt(f, x, z) || f.rooms.slice().sort((p, q) => Math.hypot(p.x + p.w / 2 - x, p.z + p.d / 2 - z) - Math.hypot(q.x + q.w / 2 - x, q.z + q.d / 2 - z))[0];
+  if (!r) return { x, z, nx: 0, nz: 1, dist: 9 };
+  const c = [
+    { dist: z - r.z, x, z: r.z + 0.05, nx: 0, nz: 1 },
+    { dist: r.z + r.d - z, x, z: r.z + r.d - 0.05, nx: 0, nz: -1 },
+    { dist: x - r.x, x: r.x + 0.05, z, nx: 1, nz: 0 },
+    { dist: r.x + r.w - x, x: r.x + r.w - 0.05, z, nx: -1, nz: 0 }
+  ].sort((p, q) => p.dist - q.dist);
+  return c[0];
+}
+/** Na ktorej strane stola sedí človek (smer od stola k stoličke). */
+function deskFacing(f, t) {
+  const r = roomAt(f, t.x + t.w / 2, t.z + t.d / 2);
+  const cx = r ? r.x + r.w / 2 : t.x, cz = r ? r.z + r.d / 2 : t.z;
+  if (t.w >= t.d) return { x: 0, z: (cz - (t.z + t.d / 2)) >= 0 ? 1 : -1 };
+  return { x: (cx - (t.x + t.w / 2)) >= 0 ? 1 : -1, z: 0 };
+}
+const yaw = (fx, fz) => Math.atan2(fx, fz);
+
 function buildDevice(g, f, d, P, S) {
   const t = NET_TYPES[d.kind];
-  const color = t ? t.color : (['TABLE', 'CABINET', 'RECEPTION'].includes(d.kind) ? P.furniture : P.misc);
   const cx = d.x + d.w / 2, cz = d.z + d.d / 2;
-  const deskY = 0.76;
-  let mesh = null;
-  const fit = (w, dd, maxW, maxD) => [Math.min(w, maxW), Math.min(dd, maxD)];
+  const deskY = 0.74;
+  const tables = f.devices.filter(x => x.kind === 'TABLE');
+  const table = tables.find(tb => cx >= tb.x && cx <= tb.x + tb.w && cz >= tb.z && cz <= tb.z + tb.d);
+  const face = table ? deskFacing(f, table) : (() => { const wm = wallMount(f, cx, cz); return { x: wm.nx, z: wm.nz }; })();
+  let obj = null;
+  const place = (m, x, y, z, ry = 0) => { m.position.set(x, y, z); m.rotation.y = ry; g.add(m); return m; };
   switch (d.kind) {
     case 'TABLE': {
-      mesh = placeBox(g, d.x, 0.72, d.z, d.w, 0.04, d.d, color);
-      [[0.03, 0.03], [d.w - 0.07, 0.03], [0.03, d.d - 0.07], [d.w - 0.07, d.d - 0.07]].forEach(([lx, lz]) => placeBox(g, d.x + lx, 0, d.z + lz, 0.04, 0.72, 0.04, color));
+      const meeting = /zasad/i.test(d.name);
+      const alongX = d.w >= d.d;
+      obj = place(MD.desk(alongX ? d.w : d.d, alongX ? d.d : d.w), cx, 0, cz, alongX ? 0 : Math.PI / 2);
+      if (meeting) {
+        const L = alongX ? d.w : d.d, n = Math.max(1, Math.floor(L / 0.7));
+        [-1, 1].forEach(side => {
+          for (let i = 0; i < n; i++) {
+            const u = -L / 2 + (i + 0.5) * L / n, off = (alongX ? d.d : d.w) / 2 + 0.3;
+            const px = alongX ? cx + u : cx + side * off, pz = alongX ? cz + side * off : cz + u;
+            place(MD.chair(), px, 0, pz, yaw(alongX ? 0 : -side, alongX ? -side : 0));
+          }
+        });
+      } else {
+        const users = f.endpoints.filter(e => (e.kind === 'PC' || e.kind === 'NB') && e.x + e.w / 2 >= d.x && e.x + e.w / 2 <= d.x + d.w && e.z + e.d / 2 >= d.z && e.z + e.d / 2 <= d.z + d.d);
+        const fc = deskFacing(f, d);
+        const spots = users.length ? users.map(e => ({ x: e.x + e.w / 2, z: e.z + e.d / 2 })) : [{ x: cx, z: cz }];
+        spots.forEach(sp => {
+          const px = fc.x ? cx + fc.x * (d.w / 2 + 0.35) : sp.x, pz = fc.z ? cz + fc.z * (d.d / 2 + 0.35) : sp.z;
+          place(MD.chair(), px, 0, pz, yaw(-fc.x, -fc.z) + 0.15);
+        });
+      }
       break;
     }
     case 'PC': {
       const y = d.onDesk ? deskY : 0;
-      const [w, dd] = fit(d.w, d.d, 0.55, 0.25);
-      mesh = placeBox(g, cx - w / 2, y + 0.08, cz - 0.03, w, 0.32, 0.04, '#0f172a');
-      placeBox(g, cx - 0.04, y, cz - 0.04, 0.08, 0.08, 0.08, '#334155');
-      placeBox(g, cx - w / 2 + 0.01, y + 0.09, cz - 0.035, w - 0.02, 0.3, 0.01, color, { mat: { emissive: color, emissiveIntensity: 0.25 } });
-      break;
-    }
-    case 'NB': {
-      const y = d.onDesk ? deskY : 0;
-      mesh = placeBox(g, cx - 0.17, y, cz - 0.12, 0.34, 0.02, 0.24, '#334155');
-      placeBox(g, cx - 0.17, y + 0.02, cz + 0.1, 0.34, 0.22, 0.015, color);
-      break;
-    }
-    case 'VOIP': {
-      const y = d.onDesk ? deskY : 0;
-      mesh = placeBox(g, cx - 0.1, y, cz - 0.09, 0.2, 0.07, 0.18, color);
-      break;
-    }
-    case 'PRN': {
-      const [w, dd] = fit(d.w, d.d, 0.6, 0.55);
-      mesh = d.onDesk ? placeBox(g, cx - w / 2, deskY, cz - dd / 2, w, 0.3, dd, color) : placeBox(g, cx - w / 2, 0, cz - dd / 2, w, 1.0, dd, color);
-      break;
-    }
-    case 'TV': {
-      const horiz = d.w >= d.d;
-      const L = Math.min(horiz ? d.w : d.d, 1.8);
-      mesh = horiz ? placeBox(g, cx - L / 2, 1.2, cz - 0.03, L, L * 0.56, 0.06, '#0f172a') : placeBox(g, cx - 0.03, 1.2, cz - L / 2, 0.06, L * 0.56, L, '#0f172a');
-      const edge = horiz ? placeBox(g, cx - L / 2, 1.18, cz - 0.035, L, 0.025, 0.07, color) : placeBox(g, cx - 0.035, 1.18, cz - L / 2, 0.07, 0.025, L, color);
-      edge.userData.device = { device: d, floor: f };
-      pickables.push(edge);
-      break;
-    }
-    case 'AP': {
-      mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.04, 24), new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.6 }));
-      mesh.position.set(cx, S.ceilingH - 0.04, cz);
-      g.add(mesh);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.012, 6, 24), new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.6 }));
-      ring.rotation.x = Math.PI / 2; ring.position.set(cx, S.ceilingH - 0.065, cz);
-      g.add(ring);
-      break;
-    }
-    case 'CAM': {
-      mesh = placeBox(g, cx - 0.06, S.ceilingH - 0.2, cz - 0.06, 0.12, 0.12, 0.12, '#f1f5f9');
-      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), new THREE.MeshStandardMaterial({ color, roughness: 0.3 }));
-      lens.position.set(cx, S.ceilingH - 0.22, cz);
-      g.add(lens);
-      break;
-    }
-    case 'ACS': {
-      mesh = placeBox(g, cx - 0.05, 1.05, cz - 0.05, 0.1, 0.16, 0.1, color);
-      if (/turniket/i.test(d.name)) placeBox(g, d.x, 0, d.z, Math.min(d.w, 1), 1.0, Math.min(d.d, 0.3), P.misc);
-      break;
-    }
-    case 'STAIRS': {
-      const alongX = d.w >= d.d;
-      const n = 12, L = alongX ? d.w : d.d;
-      for (let i = 0; i < n; i++) {
-        const h = (i + 1) * (S.ceilingH / n);
-        if (alongX) placeBox(g, d.x + i * L / n, 0, d.z, L / n, h, d.d, P.misc);
-        else placeBox(g, d.x, 0, d.z + i * L / n, d.w, h, L / n, P.misc);
+      obj = place(MD.monitor(), cx - face.x * 0.12, y, cz - face.z * 0.12, yaw(face.x, face.z));
+      place(MD.keyboard(), cx + face.x * 0.15, y, cz + face.z * 0.15, yaw(face.x, face.z));
+      if (table) {
+        const sideX = face.z ? 0.35 : 0, sideZ = face.x ? 0.35 : 0;
+        place(MD.pcTower(), cx + sideX - face.x * 0.1, 0, cz + sideZ - face.z * 0.1, yaw(face.x, face.z));
       }
       break;
     }
-    case 'WC': mesh = placeBox(g, cx - 0.2, 0, cz - 0.25, 0.4, 0.42, 0.5, '#f8fafc'); break;
-    case 'EXIT': mesh = placeBox(g, cx - 0.15, 2.3, cz - 0.03, 0.3, 0.15, 0.06, '#16a34a', { mat: { emissive: '#16a34a', emissiveIntensity: 0.6 } }); break;
-    case 'AC': mesh = placeBox(g, d.x, 2.5, d.z, Math.min(d.w, 1), 0.3, Math.min(d.d, 0.25), '#f1f5f9'); break;
-    case 'CABINET': mesh = placeBox(g, d.x, 0, d.z, d.w, 2.0, d.d, color); break;
-    case 'RECEPTION': mesh = placeBox(g, d.x, 0, d.z, d.w, 1.1, d.d, color); break;
+    case 'NB': obj = place(MD.laptop(), cx, d.onDesk ? deskY : 0, cz, yaw(face.x, face.z)); break;
+    case 'VOIP': obj = place(MD.phone(), cx, d.onDesk ? deskY : 0, cz, yaw(face.x, face.z) + 0.3); break;
+    case 'PRN': {
+      const wm = wallMount(f, cx, cz);
+      obj = place(MD.printer(), cx, d.onDesk ? deskY : 0, cz, yaw(wm.nx, wm.nz));
+      break;
+    }
+    case 'TV': {
+      const wm = wallMount(f, cx, cz);
+      const L = Math.min(Math.max(d.w, d.d), 1.8);
+      obj = place(MD.tv(L), wm.x + wm.nx * 0.06, 1.1, wm.z + wm.nz * 0.06, yaw(wm.nx, wm.nz));
+      break;
+    }
+    case 'AP': obj = place(MD.apDisk(t.color), cx, S.suspH, cz); break;
+    case 'CAM': {
+      const wm = wallMount(f, cx, cz);
+      if (wm.dist < 0.7) {
+        // bullet kamera na stene, natočená do miestnosti
+        const r = roomAt(f, cx, cz);
+        const tx = r ? r.x + r.w / 2 - wm.x : wm.nx, tz = r ? r.z + r.d / 2 - wm.z : wm.nz;
+        obj = place(MD.bulletCamera(t.color), wm.x, 2.45, wm.z, yaw(wm.nx, wm.nz));
+        obj.rotation.y = yaw(wm.nx * 2 + Math.sign(tx) * (wm.nx ? 0 : 1), wm.nz * 2 + Math.sign(tz) * (wm.nz ? 0 : 1));
+      } else obj = place(MD.domeCamera(t.color), cx, S.suspH, cz);
+      break;
+    }
+    case 'ACS': {
+      if (/turniket/i.test(d.name)) obj = place(MD.turnstile(Math.max(d.w, d.d)), cx, 0, cz, d.w >= d.d ? Math.PI / 2 : 0);
+      else { const wm = wallMount(f, cx, cz); obj = place(MD.cardReader(t.color), wm.x, 1.1, wm.z, yaw(wm.nx, wm.nz)); }
+      break;
+    }
+    case 'STAIRS': obj = place(MD.stairs(d.w, d.d, d.w >= d.d, S.ceilingH), cx, 0, cz); break;
+    case 'WC': { const wm = wallMount(f, cx, cz); obj = place(MD.toilet(), wm.x + wm.nx * 0.3, 0, wm.z + wm.nz * 0.3, yaw(wm.nx, wm.nz)); break; }
+    case 'EXIT': { const wm = wallMount(f, cx, cz); obj = place(MD.exitSign(), wm.x, 2.25, wm.z, yaw(wm.nx, wm.nz)); break; }
+    case 'AC': { const wm = wallMount(f, cx, cz); obj = place(MD.acUnit(Math.min(Math.max(d.w, d.d), 1.0)), wm.x, 2.45, wm.z, yaw(wm.nx, wm.nz)); break; }
+    case 'CABINET': { const wm = wallMount(f, cx, cz); const alongX = d.w >= d.d; obj = place(MD.cabinet(alongX ? d.w : d.d, alongX ? d.d : d.w, 2.0), cx, 0, cz, yaw(wm.nx, wm.nz) + (alongX === !!wm.nx ? Math.PI / 2 : 0)); break; }
+    case 'RECEPTION': { const alongX = d.w >= d.d; obj = place(MD.reception(alongX ? d.w : d.d, alongX ? d.d : d.w), cx, 0, cz, alongX ? 0 : Math.PI / 2); break; }
     case 'DOOR': case 'DOOR2': case 'RACK': case 'ROUTER': case 'SWITCH': break;
-    default: mesh = placeBox(g, d.x, 0, d.z, d.w, 0.5, d.d, color);
+    default: obj = place(new THREE.Mesh(new RoundedBoxGeometry(d.w, 0.5, d.d, 2, 0.02), MD.mats().offWhite), cx, 0.25, cz);
   }
-  if (mesh) { mesh.userData.device = { device: d, floor: f }; pickables.push(mesh); }
+  if (obj) {
+    obj.traverse(o => { if (o.isMesh) { o.userData.device = { device: d, floor: f }; o.castShadow = true; o.receiveShadow = true; pickables.push(o); } });
+  }
 }
 
 function buildRack(g, f, P) {
   const r = f.rack;
   const H = 2.05;
   const proposed = !!r.proposed;
+  const Mt = MD.mats();
   // predná strana racku = užšia strana, otočená do miestnosti
   const rc = { x: r.x + r.w / 2, z: r.z + r.d / 2 };
   const room = r.room;
   const toRoom = room ? { x: room.x + room.w / 2 - rc.x, z: room.z + room.d / 2 - rc.z } : { x: 0, z: 1 };
-  let faceIdx, normal;
-  if (r.w <= r.d) { normal = { x: 0, z: toRoom.z >= 0 ? 1 : -1 }; faceIdx = toRoom.z >= 0 ? 4 : 5; }
-  else { normal = { x: toRoom.x >= 0 ? 1 : -1, z: 0 }; faceIdx = toRoom.x >= 0 ? 0 : 1; }
+  let normal;
+  if (r.w <= r.d) normal = { x: 0, z: toRoom.z >= 0 ? 1 : -1 };
+  else normal = { x: toRoom.x >= 0 ? 1 : -1, z: 0 };
   r.front = normal;
-  const side = new THREE.MeshStandardMaterial({ color: P.rack, roughness: 0.7, transparent: proposed, opacity: proposed ? 0.6 : 1 });
-  const frontMat = new THREE.MeshStandardMaterial({ map: rackTexture(r), roughness: 0.6, emissive: '#ffffff', emissiveMap: rackTexture(r), emissiveIntensity: 0.25, transparent: proposed, opacity: proposed ? 0.85 : 1 });
-  const mats = [side, side, side, side, side, side];
-  mats[faceIdx] = frontMat;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(r.w, H, r.d), mats);
-  body.position.set(rc.x, H / 2, rc.z);
-  g.add(body);
-  body.userData.rack = { floor: f };
-  pickables.push(body);
+  const W = Math.min(r.w, r.d), D = Math.max(r.w, r.d);
+  const grp = new THREE.Group();
+  const sideM = proposed ? new THREE.MeshStandardMaterial({ color: '#1f242b', roughness: 0.5, metalness: 0.3, transparent: true, opacity: 0.55 }) : Mt.rackSide;
+  const body = new THREE.Mesh(new RoundedBoxGeometry(W, H, D, 2, 0.012), sideM);
+  body.position.y = H / 2 + 0.05;
+  grp.add(body);
+  // vybavenie (textúra) hneď za dvierkami
+  const eq = new THREE.Mesh(new THREE.PlaneGeometry(W - 0.06, H - 0.1), new THREE.MeshStandardMaterial({ map: rackTexture(r), emissive: '#ffffff', emissiveMap: rackTexture(r), emissiveIntensity: 0.35, roughness: 0.6 }));
+  eq.position.set(0, H / 2 + 0.05, D / 2 + 0.002);
+  grp.add(eq);
+  // perforované dvierka (pootvorené)
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(-W / 2 + 0.01, 0, D / 2 + 0.012);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(W - 0.02, H - 0.04, 0.008), Mt.rackDoor);
+  door.position.set((W - 0.02) / 2, H / 2 + 0.05, 0);
+  doorPivot.add(door);
+  const handle = new THREE.Mesh(new RoundedBoxGeometry(0.02, 0.18, 0.025, 2, 0.008), Mt.metal);
+  handle.position.set(W - 0.06, H / 2 + 0.1, 0.015);
+  doorPivot.add(handle);
+  doorPivot.rotation.y = -0.55;
+  grp.add(doorPivot);
+  // nožičky a priechodka na kabeláž hore
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.05, 12), Mt.metalDark);
+    foot.position.set(sx * (W / 2 - 0.05), 0.025, sz * (D / 2 - 0.05));
+    grp.add(foot);
+  });
+  const brush = new THREE.Mesh(new THREE.BoxGeometry(W * 0.5, 0.01, 0.12), Mt.black);
+  brush.position.set(0, H + 0.055, -D / 4);
+  grp.add(brush);
+  grp.position.set(rc.x, 0, rc.z);
+  grp.rotation.y = Math.atan2(normal.x, normal.z);
+  grp.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.userData.rack = { floor: f }; pickables.push(o); } });
+  g.add(grp);
   if (proposed) {
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(r.w, H, r.d)), new THREE.LineBasicMaterial({ color: '#f97316' }));
-    edges.position.set(r.x + r.w / 2, H / 2, r.z + r.d / 2);
-    g.add(edges);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(W + 0.02, H + 0.02, D + 0.02)), new THREE.LineBasicMaterial({ color: '#f97316' }));
+    edges.position.set(0, H / 2 + 0.05, 0);
+    grp.add(edges);
   }
   // ďalšie racky (napr. laboratórne) – len zobraziť
   f.otherRacks.forEach(o => {
-    const m = placeBox(g, o.x, 0, o.z, o.w, H, o.d, P.rack, { opacity: 0.8 });
+    const m = new THREE.Mesh(new RoundedBoxGeometry(o.w, H, o.d, 2, 0.012), Mt.rackSide);
+    m.position.set(o.x + o.w / 2, H / 2 + 0.05, o.z + o.d / 2);
+    m.castShadow = true;
     m.userData.device = { device: o, floor: f };
+    g.add(m);
     pickables.push(m);
   });
 }
@@ -455,45 +642,75 @@ function rackTexture(r) {
   return t;
 }
 
+/** Hladká trasa: rovné úseky so zaoblenými rohmi. */
+function smoothPath(pts, radius = 0.08) {
+  const V = p => new THREE.Vector3(p.x, p.y, p.z);
+  const path = new THREE.CurvePath();
+  let prev = V(pts[0]);
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = V(pts[i]), a = V(pts[i - 1]), n = V(pts[i + 1]);
+    const r = Math.min(radius, p.distanceTo(a) / 2, p.distanceTo(n) / 2);
+    const p0 = p.clone().add(a.clone().sub(p).normalize().multiplyScalar(r));
+    const p1 = p.clone().add(n.clone().sub(p).normalize().multiplyScalar(r));
+    if (prev.distanceTo(p0) > 1e-4) path.add(new THREE.LineCurve3(prev, p0));
+    path.add(new THREE.QuadraticBezierCurve3(p0, p, p1));
+    prev = p1;
+  }
+  path.add(new THREE.LineCurve3(prev, V(pts[pts.length - 1])));
+  return path;
+}
+function tubeAlong(pts, radius, mat, radiusCorner = 0.08) {
+  const path = smoothPath(pts, radiusCorner);
+  const len = path.getLength();
+  const step = quality === 'high' ? 0.06 : 0.2;
+  const segs = Math.min(1500, Math.max(8, Math.ceil(len / step) + path.curves.length * 6));
+  return new THREE.Mesh(new THREE.TubeGeometry(path, segs, radius, quality === 'high' ? 8 : 5, false), mat);
+}
+
 function buildCable(g, c, P) {
   const grp = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: c.color, roughness: 0.55, transparent: true, opacity: 1, emissive: c.color, emissiveIntensity: 0.15 });
-  for (let i = 1; i < c.route.length; i++) {
-    const s = segment(c.route[i - 1], c.route[i], 0.011, mat);
-    s.userData.cable = c;
-    grp.add(s);
-    pickables.push(s);
-  }
-  // zásuvka
+  const mat = new THREE.MeshStandardMaterial({ color: c.color, roughness: 0.45, transparent: true, opacity: 1, emissive: c.color, emissiveIntensity: 0.12 });
+  const tube = tubeAlong(c.route, 0.0075, mat);
+  tube.castShadow = quality === 'high';
+  tube.userData.cable = c;
+  grp.add(tube);
+  pickables.push(tube);
+  // zásuvka / stropný bod
   const o = c.outlet;
-  const omat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 });
   let ob;
   if (o.kind === 'stena') {
-    const w = o.n.x !== 0 ? [0.025, 0.08, 0.08] : [0.08, 0.08, 0.025];
-    ob = new THREE.Mesh(new THREE.BoxGeometry(...w), omat);
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(w[0] * 1.02, 0.015, w[2] * 1.02), mat);
-    strip.position.set(o.x, o.h + 0.03, o.z);
-    grp.add(strip);
+    ob = MD.wallOutlet(c.color);
+    ob.position.set(o.x + o.n.x * 0.05, o.h, o.z + o.n.z * 0.05);
+    ob.rotation.y = Math.atan2(o.n.x, o.n.z);
   } else {
-    ob = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.025, 0.08), omat);
+    ob = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.02, 0.08, 2, 0.006), MD.mats().white);
+    ob.position.set(o.x + 0.12, o.h - 0.01, o.z);
   }
-  ob.position.set(o.x, o.h, o.z);
-  ob.userData.cable = c;
+  ob.traverse(m => { if (m.isMesh) { m.userData.cable = c; pickables.push(m); } });
   grp.add(ob);
-  pickables.push(ob);
-  // patch kábel zásuvka -> zariadenie
+  // patch kábel zásuvka -> zariadenie (mäkká krivka)
   const d = c.device;
   const dc = { x: d.x + d.w / 2, z: d.z + d.d / 2 };
-  const devY = NET_TYPES[d.kind].mount === 'ceiling' ? o.h - 0.02 : (d.onDesk ? 0.78 : (d.kind === 'TV' ? 1.25 : d.kind === 'ACS' ? 1.1 : 0.1));
-  const pts = NET_TYPES[d.kind].mount === 'ceiling'
-    ? [new THREE.Vector3(o.x, o.h, o.z), new THREE.Vector3(dc.x, devY, dc.z)]
-    : [new THREE.Vector3(o.x, o.h, o.z), new THREE.Vector3(o.x, 0.03, o.z), new THREE.Vector3(dc.x, 0.03, dc.z), new THREE.Vector3(dc.x, devY, dc.z)];
-  const pl = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: c.color, dashSize: 0.06, gapSize: 0.04, transparent: true }));
-  pl.computeLineDistances();
-  grp.add(pl);
+  const ceilingMount = NET_TYPES[d.kind].mount === 'ceiling';
+  let pl = null;
+  if (!ceilingMount) {
+    const devY = d.onDesk ? 0.76 : (d.kind === 'TV' ? 1.25 : d.kind === 'ACS' ? 1.1 : 0.1);
+    const wx = o.x + o.n.x * 0.07, wz = o.z + o.n.z * 0.07;
+    const pts = [
+      new THREE.Vector3(wx, o.h, wz),
+      new THREE.Vector3(wx + o.n.x * 0.06, Math.max(0.02, o.h - 0.2), wz + o.n.z * 0.06),
+      new THREE.Vector3((wx + dc.x) / 2, 0.015, (wz + dc.z) / 2),
+      new THREE.Vector3(dc.x, 0.03, dc.z),
+      new THREE.Vector3(dc.x, devY, dc.z)
+    ];
+    if (d.kind === 'TV' || d.kind === 'ACS') pts.splice(1, 3);
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    pl = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.004, 5, false), mat);
+    grp.add(pl);
+  }
   grp.visible = !st.hidden.has(c.group);
   g.add(grp);
-  cableObjs.set(c.key, { group: grp, mat, cable: c, patch: pl });
+  cableObjs.set(c.key, { group: grp, mat, cable: c, patch: null });
 }
 
 function buildBackbone(P) {
@@ -504,12 +721,10 @@ function buildBackbone(P) {
     if (!showFrom && !showTo) return;
     const mat = new THREE.MeshStandardMaterial({ color: b.color, emissive: b.color, emissiveIntensity: 0.3, transparent: true, opacity: 1 });
     const grp = new THREE.Group();
-    for (let i = 1; i < b.route.length; i++) {
-      const s = segment(b.route[i - 1], b.route[i], 0.025, mat);
-      s.userData.bb = b;
-      grp.add(s);
-      pickables.push(s);
-    }
+    const tube = tubeAlong(b.route, 0.018, mat, 0.25);
+    tube.userData.bb = b;
+    grp.add(tube);
+    pickables.push(tube);
     root.add(grp);
     cableObjs.set(b.key, { group: grp, mat, cable: b });
   });
@@ -517,12 +732,9 @@ function buildBackbone(P) {
 
 function applyXray() {
   const on = st.xray || st.view === 'rack';
-  root.traverse(o => {
-    if (o.userData.wall) {
-      o.material.opacity = on ? 0.12 : 1;
-      o.material.depthWrite = !on;
-    }
-  });
+  const Mt = MD.mats();
+  if (Mt) [Mt.wall, Mt.wallCap, Mt.baseboard].forEach(m => { m.transparent = on; m.opacity = on ? 0.12 : 1; m.depthWrite = !on; m.needsUpdate = true; });
+  updateCeilings();
 }
 
 function applySelectionLook() {
@@ -537,10 +749,8 @@ function applySelectionLook() {
     else if (selRoom) on = o.cable.device && o.cable.device.room === selRoom;
     else if (selSw) on = o.cable.floor === selSw.floor && o.cable.swId === selSw.id;
     o.mat.opacity = on ? 1 : 0.1;
-    o.mat.emissiveIntensity = (selKey && on) ? 0.7 : 0.15;
-    const k = (selKey && on) ? 2.4 : 1;
-    o.group.children.forEach(ch => { if (ch.geometry && ch.geometry.type === 'CylinderGeometry') ch.scale.set(k, 1, k); });
-    if (o.patch) o.patch.material.opacity = on ? 1 : 0.1;
+    o.mat.emissiveIntensity = (selKey && on) ? 0.9 : 0.12;
+    o.mat.depthWrite = on;
   });
 }
 
@@ -608,6 +818,7 @@ function setView(v) {
     $('crosshair').hidden = false;
     labelLayer.style.display = 'none';
     fly = null;
+    updateCeilings();
   } else {
     if (walk.isLocked) walk.unlock();
     st.view = v;
@@ -624,6 +835,7 @@ function setView(v) {
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   keys[e.code] = true;
+  if (e.code === 'KeyR' && st.view === 'walk') { st.xray = !st.xray; $('xrayToggle').checked = st.xray; applyXray(); }
   if (e.code === 'Escape' && st.view !== 'walk') {
     st.sel = null; applySelectionLook(); renderDetail(); renderBottom();
     frameView(st.view === 'rack' ? 'orbit' : st.view);
@@ -634,28 +846,34 @@ walk.addEventListener('unlock', () => { if (st.view === 'walk') $('walkHint').hi
 walk.addEventListener('lock', () => { $('walkHint').hidden = true; });
 
 const clock = new THREE.Clock();
+const vel = new THREE.Vector2();   // plynulý pohyb (x = dopredu, y = do strany)
+let bobT = 0;
 function updateWalk(dt) {
-  if (!walk.isLocked) return;
-  const speed = (keys.ShiftLeft || keys.ShiftRight ? 4.2 : 2.0) * dt;
+  if (!walk.isLocked) { vel.set(0, 0); return; }
+  const max = keys.ShiftLeft || keys.ShiftRight ? 4.0 : 1.9;
+  const want = new THREE.Vector2(
+    ((keys.KeyW || keys.ArrowUp) ? 1 : 0) - ((keys.KeyS || keys.ArrowDown) ? 1 : 0),
+    ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0));
+  if (want.lengthSq() > 0) want.normalize().multiplyScalar(max);
+  vel.lerp(want, 1 - Math.exp(-dt * 9));
   const f0 = st.model.floors[st.floor];
   const hit = (x, z) => wallBoxes.some(w => w.f === f0 && x > w.x0 - 0.22 && x < w.x1 + 0.22 && z > w.z0 - 0.22 && z < w.z1 + 0.22);
   const prev = camera.position.clone();
-  if (keys.KeyW || keys.ArrowUp) walk.moveForward(speed);
-  if (keys.KeyS || keys.ArrowDown) walk.moveForward(-speed);
-  if (keys.KeyA || keys.ArrowLeft) walk.moveRight(-speed);
-  if (keys.KeyD || keys.ArrowRight) walk.moveRight(speed);
-  if (!keys.KeyN && hit(camera.position.x, camera.position.z) && !hit(prev.x, prev.z)) {
+  walk.moveForward(vel.x * dt);
+  walk.moveRight(vel.y * dt);
+  if (hit(camera.position.x, camera.position.z) && !hit(prev.x, prev.z)) {
     // kĺzanie po stene: skúsime pohyb len v jednej osi
     const nx = camera.position.x, nz = camera.position.z;
     if (!hit(nx, prev.z)) camera.position.set(nx, camera.position.y, prev.z);
     else if (!hit(prev.x, nz)) camera.position.set(prev.x, camera.position.y, nz);
     else camera.position.copy(prev);
   }
-  const f = st.model.floors[st.floor];
-  const b = floorBounds(f);
+  const b = floorBounds(f0);
   camera.position.x = Math.min(Math.max(camera.position.x, b.x0 - 1), b.x1 + 1);
   camera.position.z = Math.min(Math.max(camera.position.z, b.z0 - 1), b.z1 + 1);
-  camera.position.y = f.elev + 1.7;
+  const sp = vel.length();
+  bobT += dt * sp * 4.2;
+  camera.position.y = f0.elev + 1.68 + Math.sin(bobT) * 0.018 * Math.min(1, sp / 1.9);
 }
 
 // ---------- Výber myšou ----------
@@ -1186,6 +1404,8 @@ $('editWallsBtn').onclick = () => {
 function resize() {
   const w = vp.clientWidth, h = vp.clientHeight;
   renderer.setSize(w, h);
+  composer.setPixelRatio(renderer.getPixelRatio());
+  composer.setSize(w, h);
   camera.aspect = w / Math.max(h, 1);
   camera.updateProjectionMatrix();
 }
@@ -1217,14 +1437,20 @@ function animate() {
   if (st.view === 'walk') updateWalk(dt);
   else orbit.update();
   updateLabels();
-  renderer.render(scene, camera);
+  if (quality === 'high') composer.render(); else renderer.render(scene, camera);
 }
 
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
 
-resize();
+$('qualityBtn').onclick = () => {
+  quality = quality === 'high' ? 'low' : 'high';
+  try { localStorage.setItem('fp3d-quality', quality); } catch (e) {}
+  applyQuality();
+  rebuildAll();
+};
+applyQuality();
 animate();
 loadInitial();
 
 // pre ladenie v konzole
-window.__cad3d = { st, camera, orbit, setView, select, frameView };
+window.__cad3d = { st, camera, orbit, setView, select, frameView, rebuildAll };
