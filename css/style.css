@@ -109,11 +109,11 @@
   --ghost-fill: rgba(255, 255, 255, 0.02);
   --ghost-border: rgba(255, 255, 255, 0.18);
 
-  --block-bg: #16191e;
-  --block-border: #5a6270;
+  --block-bg: #737d8b;
+  --block-border: #a3acb8;
   --block-shadow: rgba(0, 0, 0, 0.35);
   --block-handle: rgba(255, 255, 255, 0.5);
-  --block-icon: #e8ebef;
+  --block-icon: #f4f6f8;
   --label-bg: #23272e;
   --label-border: rgba(255, 255, 255, 0.18);
   --label-text: #eef1f5;
@@ -653,4 +653,65 @@ footer {
 .device-svg {
   color: var(--block-icon);
   flex-shrink: 0;
+}
+
+/* Vlastný výber bloku s ikonami */
+.device-picker { position: relative; }
+.device-picker-trigger,
+.device-picker-item {
+  width: 100%;
+  justify-content: flex-start !important;
+  gap: 8px;
+  text-align: left;
+}
+.device-picker-trigger { background: var(--input-bg); padding: 5px 8px; }
+.device-picker-trigger .picker-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.picker-caret { color: var(--text-muted); font-size: 10px; }
+.picker-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  background: var(--block-bg);
+  color: var(--block-icon);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.picker-icon .device-svg { color: var(--block-icon); }
+.picker-emoji { font-size: 12px; }
+.device-picker-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 60vh;
+  overflow-y: auto;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow), 0 2px 6px var(--shadow);
+  padding: 4px;
+  z-index: 50;
+}
+.device-picker.open .device-picker-menu { display: block; }
+.device-picker-group {
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+  padding: 8px 6px 4px;
+}
+.device-picker-item {
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 4px 6px;
+}
+.device-picker-item:hover { background: var(--hover-bg); border-color: transparent; }
+.device-picker-item.selected {
+  background: var(--input-bg);
+  border-color: var(--accent-blue);
+  color: var(--text-main);
 }
