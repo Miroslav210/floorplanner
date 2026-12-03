@@ -16,6 +16,7 @@ const st = {
   sel: null,             // { type: 'cable'|'device'|'rack'|'room'|'bb', ref }
   hidden: new Set(),     // skryté skupiny káblov
   xray: false,
+  editWalls: false,
   bottomTab: 'cables'
 };
 
@@ -222,52 +223,85 @@ function buildFloor(f, P, S) {
   });
 }
 
+const DOOR_BROWN = '#8b5a2b', DOOR_FRAME = '#5c3a1e';
+function doorSpan(d, axis) {
+  // normálna veľkosť: jednokrídlové 90 cm, dvojkrídlové aspoň 160 cm (stred podľa 2D)
+  const dbl = d.kind === 'DOOR2';
+  const len2d = axis === 'x' ? d.w : d.d;
+  const len = dbl ? Math.max(1.6, len2d) : 0.9;
+  const mid = axis === 'x' ? d.x + d.w / 2 : d.z + d.d / 2;
+  return [mid - len / 2, mid + len / 2, dbl];
+}
+
 function buildWalls(g, f, P, S) {
   const doors = f.devices.filter(d => d.kind === 'DOOR' || d.kind === 'DOOR2');
-  const T = 0.1, H = S.ceilingH;
+  const T = 0.1, H = S.ceilingH, DH = 2.1;
   const mat = new THREE.MeshStandardMaterial({ color: P.wall, roughness: 0.95, transparent: true, opacity: 1 });
-  const add = (x, z, w, d, y0 = 0, y1 = H) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, y1 - y0, d), mat);
-    m.position.set(x + w / 2, y0 + (y1 - y0) / 2, z + d / 2);
-    m.userData.wall = true;
-    g.add(m);
-    if (y0 === 0) wallBoxes.push({ f, x0: x, x1: x + w, z0: z, z1: z + d });
+  const ghostMat = new THREE.MeshStandardMaterial({ color: '#ef4444', transparent: true, opacity: 0.18, depthWrite: false });
+  const add = (x, z, w, d, y0, y1, piece, m = mat) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, y1 - y0, d), m);
+    mesh.position.set(x + w / 2, y0 + (y1 - y0) / 2, z + d / 2);
+    mesh.userData.wall = m === mat;
+    mesh.userData.wallPiece = { piece, floor: f };
+    g.add(mesh);
+    if (st.editWalls) pickables.push(mesh);
+    if (y0 === 0 && m === mat) wallBoxes.push({ f, x0: x, x1: x + w, z0: z, z1: z + d });
   };
-  const seen = new Set();
-  f.rooms.forEach(r => {
-    const edges = [
-      { axis: 'x', c: r.z, a: r.x, b: r.x + r.w },
-      { axis: 'x', c: r.z + r.d, a: r.x, b: r.x + r.w },
-      { axis: 'z', c: r.x, a: r.z, b: r.z + r.d },
-      { axis: 'z', c: r.x + r.w, a: r.z, b: r.z + r.d }
-    ];
-    edges.forEach(e => {
-      const key = `${e.axis}|${e.c.toFixed(2)}|${e.a.toFixed(2)}|${e.b.toFixed(2)}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      // otvory pre dvere na tejto stene
-      const gaps = [];
-      doors.forEach(d => {
-        if (e.axis === 'x' && d.w >= d.d && Math.abs((d.z + d.d / 2) - e.c) < 0.25) gaps.push([d.x, d.x + d.w]);
-        if (e.axis === 'z' && d.d > d.w && Math.abs((d.x + d.w / 2) - e.c) < 0.25) gaps.push([d.z, d.z + d.d]);
-      });
-      gaps.sort((p, q) => p[0] - q[0]);
-      let cur = e.a;
-      const pieces = [];
-      gaps.forEach(([ga, gb]) => {
-        if (gb <= e.a || ga >= e.b) return;
-        if (ga > cur) pieces.push([cur, ga, false]);
-        pieces.push([Math.max(ga, e.a), Math.min(gb, e.b), true]);
-        cur = Math.max(cur, gb);
-      });
-      if (cur < e.b) pieces.push([cur, e.b, false]);
-      pieces.forEach(([pa, pb, isDoor]) => {
-        if (pb - pa < 0.01) return;
-        const y0 = isDoor ? 2.1 : 0;
-        if (e.axis === 'x') add(pa, e.c - T / 2, pb - pa, T, y0, H);
-        else add(e.c - T / 2, pa, T, pb - pa, y0, H);
-      });
+  const box2 = (axis, c, a, b, y0, y1, piece, m) => axis === 'x' ? add(a, c - T / 2, b - a, T, y0, y1, piece, m) : add(c - T / 2, a, T, b - a, y0, y1, piece, m);
+
+  f.walls.forEach(p => {
+    if (!p.keep) {
+      if (st.editWalls) box2(p.axis, p.c, p.a, p.b, 0, H, p, ghostMat);
+      return;
+    }
+    const gaps = [];
+    doors.forEach(d => {
+      const horiz = d.w >= d.d;
+      if (p.axis === 'x' && horiz && Math.abs((d.z + d.d / 2) - p.c) < 0.25) gaps.push(doorSpan(d, 'x'));
+      if (p.axis === 'z' && !horiz && Math.abs((d.x + d.w / 2) - p.c) < 0.25) gaps.push(doorSpan(d, 'z'));
     });
+    gaps.sort((u, v) => u[0] - v[0]);
+    let cur = p.a;
+    gaps.forEach(([ga, gb, dbl]) => {
+      if (gb <= p.a || ga >= p.b) return;
+      ga = Math.max(ga, p.a); gb = Math.min(gb, p.b);
+      if (ga > cur) box2(p.axis, p.c, cur, ga, 0, H, p);
+      box2(p.axis, p.c, ga, gb, DH, H, p);                 // nadpražie
+      buildDoor(g, p.axis, p.c, ga, gb, dbl, DH);
+      cur = Math.max(cur, gb);
+    });
+    if (cur < p.b) box2(p.axis, p.c, cur, p.b, 0, H, p);
+  });
+}
+
+function buildDoor(g, axis, c, a, b, dbl, DH) {
+  const frameM = new THREE.MeshStandardMaterial({ color: DOOR_FRAME, roughness: 0.7 });
+  const leafM = new THREE.MeshStandardMaterial({ color: DOOR_BROWN, roughness: 0.6 });
+  const handleM = new THREE.MeshStandardMaterial({ color: '#d1d5db', metalness: 0.6, roughness: 0.3 });
+  const F = 0.05, T = 0.12;
+  const at = (u, y, w, h, dep, m) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(axis === 'x' ? w : dep, h, axis === 'x' ? dep : w), m);
+    if (axis === 'x') mesh.position.set(u, y, c); else mesh.position.set(c, y, u);
+    g.add(mesh);
+  };
+  // zárubňa
+  at(a + F / 2, DH / 2, F, DH, T, frameM);
+  at(b - F / 2, DH / 2, F, DH, T, frameM);
+  at((a + b) / 2, DH - F / 2, b - a, F, T, frameM);
+  // krídla pootvorené o 70°
+  const leaves = dbl ? [[a + F, (b - a) / 2 - F, 1], [b - F, (b - a) / 2 - F, -1]] : [[a + F, b - a - 2 * F, 1]];
+  leaves.forEach(([hinge, w, dir]) => {
+    const pivot = new THREE.Group();
+    if (axis === 'x') pivot.position.set(hinge, 0, c); else pivot.position.set(c, 0, hinge);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(w, DH - F - 0.01, 0.04), leafM);
+    leaf.position.set(dir * w / 2, (DH - F) / 2, 0);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 0.07), handleM);
+    handle.position.set(dir * (w - 0.1), 1.05, 0);
+    pivot.add(leaf, handle);
+    // otočenie: pre os x je krídlo pozdĺž X, pre os z ho najprv otočíme do Z
+    const base = axis === 'x' ? 0 : -Math.PI / 2;
+    pivot.rotation.y = base + dir * (-70 * Math.PI / 180);
+    g.add(pivot);
   });
 }
 
@@ -631,7 +665,7 @@ function pick(ev) {
   ray.setFromCamera(ndc, camera);
   const hits = ray.intersectObjects(pickables.filter(o => o.visible && o.parent && o.parent.visible), false);
   // káble a zariadenia majú prednosť pred podlahou miestnosti
-  const pri = h => h.object.userData.cable || h.object.userData.bb ? 0 : h.object.userData.device || h.object.userData.rack ? 1 : 2;
+  const pri = h => st.editWalls && h.object.userData.wallPiece ? -1 : h.object.userData.cable || h.object.userData.bb ? 0 : h.object.userData.device || h.object.userData.rack ? 1 : 2;
   hits.sort((a, b) => pri(a) - pri(b) || a.distance - b.distance);
   return hits[0] ? hits[0].object.userData : null;
 }
@@ -656,6 +690,7 @@ renderer.domElement.addEventListener('dblclick', e => {
 });
 
 function select(u, focus) {
+  if (st.editWalls && u.wallPiece) { toggleWall(u.wallPiece); return; }
   if (u.cable) st.sel = { type: 'cable', ref: u.cable };
   else if (u.bb) st.sel = { type: 'bb', ref: u.bb };
   else if (u.rack) st.sel = { type: 'rack', ref: u.rack };
@@ -801,6 +836,15 @@ function renderDetail() {
 
 function currentCable() { const s = st.sel; return s.type === 'cable' ? s.ref : cableFor(s.ref.device); }
 
+function toggleWall({ piece, floor }) {
+  const W = st.data.cabling.walls || (st.data.cabling.walls = {});
+  const ov = W[floor.id] || (W[floor.id] = {});
+  const next = !piece.keep;
+  if (next === piece.auto) delete ov[piece.key]; else ov[piece.key] = next;
+  recompute();
+  rebuildAll();
+}
+
 function setOverride(c, patch) {
   const ov = st.data.cabling.overrides;
   ov[c.key] = { ...(ov[c.key] || {}), ...patch };
@@ -944,7 +988,7 @@ $('exportCsvBtn').onclick = () => {
 
 // ---------- Téma ----------
 const themeBtn = $('themeToggleBtn');
-function syncThemeBtn() { themeBtn.textContent = isDark() ? '☀️ Svetlý režim' : '🌙 Tmavý režim'; }
+function syncThemeBtn() { themeBtn.textContent = isDark() ? '☀️' : '🌙'; }
 themeBtn.onclick = () => {
   const next = isDark() ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
@@ -955,6 +999,13 @@ themeBtn.onclick = () => {
 syncThemeBtn();
 
 $('xrayToggle').onchange = e => { st.xray = e.target.checked; applyXray(); };
+$('editWallsBtn').onclick = () => {
+  st.editWalls = !st.editWalls;
+  $('editWallsBtn').classList.toggle('primary', st.editWalls);
+  $('editWallsBtn').classList.toggle('secondary', !st.editWalls);
+  $('editWallsBtn').textContent = st.editWalls ? '✓ Hotovo' : '🧱 Steny';
+  rebuildAll();
+};
 
 // ---------- Slučka ----------
 function resize() {

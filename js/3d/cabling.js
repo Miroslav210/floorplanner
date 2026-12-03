@@ -120,6 +120,58 @@ function clean(pts) {
   return pts.filter((p, i) => i === 0 || Math.abs(p.x - pts[i - 1].x) + Math.abs(p.y - pts[i - 1].y) + Math.abs(p.z - pts[i - 1].z) > 0.001);
 }
 
+// ---------- Steny ----------
+const norm = n => String(n || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[0-9]/g, '').trim();
+export function roomKind(name) {
+  const n = norm(name);
+  if (/cakare|relax|recepc|hala|lobby|open ?space|chodba|vstup|foyer/.test(n)) return 'open';
+  if (/kuchyn/.test(n)) return 'semi';
+  return 'closed';
+}
+function joined(r1, r2) {
+  // rovnaký názov = jedna miestnosť poskladaná z viacerých blokov (Sklad + Sklad, Archív + Archív),
+  // okrem miestností, ktoré bývajú vedľa seba samostatne (kancelárie, zasadačky, WC …)
+  if (norm(r1.name) === norm(r2.name) && !/kancel|zasad|wc|toalet|serverov|lab|ucebn|trieda|sprch|satn/.test(norm(r1.name))) return true;
+  const k1 = roomKind(r1.name), k2 = roomKind(r2.name);
+  if (k1 === 'open' && k2 === 'open') return true;
+  if ((k1 === 'open' && k2 === 'semi') || (k1 === 'semi' && k2 === 'open')) return true;
+  return false;
+}
+const rnd = v => Math.round(v * 100) / 100;
+
+/** Rozdelí obvody miestností na úseky stien a rozhodne, ktoré ostanú. */
+function buildWallPieces(rooms, overrides = {}) {
+  const x0 = Math.min(...rooms.map(r => r.x)), x1 = Math.max(...rooms.map(r => r.x + r.w));
+  const z0 = Math.min(...rooms.map(r => r.z)), z1 = Math.max(...rooms.map(r => r.z + r.d));
+  const edgesOf = r => [
+    { axis: 'x', c: r.z, a: r.x, b: r.x + r.w, r },
+    { axis: 'x', c: r.z + r.d, a: r.x, b: r.x + r.w, r },
+    { axis: 'z', c: r.x, a: r.z, b: r.z + r.d, r },
+    { axis: 'z', c: r.x + r.w, a: r.z, b: r.z + r.d, r }
+  ];
+  const all = rooms.flatMap(edgesOf);
+  const pieces = new Map();
+  all.forEach(e => {
+    // body rezu: koncové body všetkých kolineárnych hrán
+    const col = all.filter(o => o !== e && o.axis === e.axis && Math.abs(o.c - e.c) < 0.03 && o.b > e.a + 0.01 && o.a < e.b - 0.01);
+    const cuts = [e.a, e.b, ...col.flatMap(o => [o.a, o.b])].filter(v => v >= e.a && v <= e.b).sort((p, q) => p - q);
+    for (let i = 1; i < cuts.length; i++) {
+      const a = cuts[i - 1], b = cuts[i];
+      if (b - a < 0.02) continue;
+      const key = `${e.axis}|${rnd(e.c)}|${rnd(a)}|${rnd(b)}`;
+      const other = col.find(o => o.r !== e.r && o.a <= a + 0.01 && o.b >= b - 0.01);
+      const exterior = e.axis === 'x' ? (Math.abs(e.c - z0) < 0.03 || Math.abs(e.c - z1) < 0.03) : (Math.abs(e.c - x0) < 0.03 || Math.abs(e.c - x1) < 0.03);
+      let auto = true, why = '';
+      if (other) { if (joined(e.r, other.r)) { auto = false; why = `spojené: ${e.r.name} + ${other.r.name}`; } }
+      else if (!exterior && roomKind(e.r.name) === 'open') { auto = false; why = `otvorená miestnosť: ${e.r.name}`; }
+      const prev = pieces.get(key);
+      if (prev) { prev.auto = prev.auto && auto; if (!auto) prev.why = why; continue; }
+      pieces.set(key, { key, axis: e.axis, c: e.c, a, b, auto, why, rooms: [e.r.name, other && other.r.name].filter(Boolean) });
+    }
+  });
+  return [...pieces.values()].map(p => ({ ...p, edited: p.key in overrides, keep: p.key in overrides ? !!overrides[p.key] : p.auto }));
+}
+
 /** Hlavná funkcia: z dát 2D vytvorí kompletný model kabeláže pre jednu budovu. */
 export function buildModel(building, cablingIn = {}) {
   const S = { ...DEFAULT_SETTINGS, ...(cablingIn.settings || {}) };
@@ -129,7 +181,8 @@ export function buildModel(building, cablingIn = {}) {
   const floors = building.floors.map((f, i) => {
     const rooms = (f.rooms || []).map(r => ({ ...rectOf(r), name: r.name, color: r.color || '#94a3b8', id: r.id }));
     const devices = (f.devices || []).map(d => ({ ...rectOf(d), id: d.id, name: d.name, kind: classify(d.name), src: d }));
-    return { id: f.id, name: f.name, index: i, code: String(i), elev: i * floorStep, rooms, devices, trunkZ: findTrunkZ(rooms) };
+    const walls = rooms.length ? buildWallPieces(rooms, (cablingIn.walls || {})[f.id] || {}) : [];
+    return { id: f.id, name: f.name, index: i, code: String(i), elev: i * floorStep, rooms, devices, walls, trunkZ: findTrunkZ(rooms) };
   });
 
   // --- Racky: hlavný (MDF) a podlažné (IDF)

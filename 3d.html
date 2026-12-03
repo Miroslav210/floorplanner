@@ -40,13 +40,14 @@
     </div>
 
     <div class="header-right">
-      <label class="chk"><input type="checkbox" id="xrayToggle" /> Röntgen</label>
+      <label class="chk" title="Priehľadné steny"><input type="checkbox" id="xrayToggle" /> Röntgen</label>
+      <button class="secondary" id="editWallsBtn" title="Klikni na stenu: zmizne / vráti sa. Červené = odstránené steny.">🧱 Steny</button>
       <button class="secondary" id="legendBtn">📖 Legenda</button>
       <input type="file" id="importJsonInput" accept=".json" style="display:none" />
-      <button class="secondary" id="importJsonBtn">📂 Import JSON</button>
-      <button class="secondary" id="exportJsonBtn">💾 Export JSON</button>
-      <button class="secondary" id="exportCsvBtn" title="Tabuľka portov pre Packet Tracer">📋 Porty CSV</button>
-      <button class="secondary theme-toggle" id="themeToggleBtn">🌙 Tmavý režim</button>
+      <button class="secondary" id="importJsonBtn">📂 Import</button>
+      <button class="secondary" id="exportJsonBtn">💾 Export</button>
+      <button class="secondary" id="exportCsvBtn" title="Tabuľka portov pre Packet Tracer">📋 CSV</button>
+      <button class="secondary theme-toggle" id="themeToggleBtn" title="Svetlý / tmavý režim">🌙</button>
     </div>
   </header>
 
