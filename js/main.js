@@ -486,7 +486,9 @@ function setupSidebarEvents() {
       const floor = getActiveFloor();
       if (!floor) return;
 
-      const palette = roomColors[floor.rooms.length % roomColors.length];
+      const colorInput = document.getElementById('roomColorInput');
+      const palette = roomColors[(floor.rooms || []).length % roomColors.length];
+      const pickedColor = colorInput && colorInput.value ? colorInput.value : null;
       floor.rooms = floor.rooms || [];
       floor.rooms.push({
         id: getNextId(),
@@ -496,8 +498,29 @@ function setupSidebarEvents() {
         y: 300,
         w: 300,
         h: 250,
-        color: palette.color,
-        borderColor: palette.border
+        // Farba z výberu vedľa názvu; okraj sa dopočíta z farby pri vykreslení
+        color: pickedColor || palette.color
+      });
+      renderAll();
+    };
+  }
+
+  // Zmeniť farbu vybraných miestností na farbu z výberu
+  const changeRoomColorBtn = document.getElementById('changeRoomColorBtn');
+  if (changeRoomColorBtn) {
+    changeRoomColorBtn.onclick = () => {
+      const colorInput = document.getElementById('roomColorInput');
+      const floor = getActiveFloor();
+      if (!floor || !colorInput) return;
+
+      const selectedRooms = (floor.rooms || []).filter(r => appState.selectedIds.includes(r.id));
+      if (selectedRooms.length === 0) {
+        alert('Najprv klikni na miestnosť, ktorej chceš zmeniť farbu.');
+        return;
+      }
+      selectedRooms.forEach(r => {
+        r.color = colorInput.value;
+        delete r.borderColor;
       });
       renderAll();
     };
