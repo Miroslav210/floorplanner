@@ -33,10 +33,13 @@ function parseRoomRgb(colorStr) {
 }
 
 // Biele / takmer biele miestnosti by na svetlom plátne zanikli -> neutrálna sivá
-function roomBaseRgb(colorStr) {
+function isLightRoomColor(colorStr) {
   const [r, g, b] = parseRoomRgb(colorStr);
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return lum > 0.85 ? [100, 116, 139] : [r, g, b];
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.85;
+}
+
+function roomBaseRgb(colorStr) {
+  return isLightRoomColor(colorStr) ? [100, 116, 139] : parseRoomRgb(colorStr);
 }
 
 function themeNumber(name, fallback) {
@@ -135,8 +138,14 @@ function renderCanvasElements() {
     roomEl.style.width = r.w + 'px';
     roomEl.style.height = r.h + 'px';
     const [cr, cg, cb] = roomBaseRgb(r.color);
-    roomEl.style.backgroundColor = `rgba(${cr}, ${cg}, ${cb}, ${themeNumber('--room-fill-alpha', 0.16)})`;
-    roomEl.style.borderColor = r.borderColor || `rgba(${cr}, ${cg}, ${cb}, ${themeNumber('--room-border-alpha', 0.75)})`;
+    if (isLightRoomColor(r.color)) {
+      // Biela miestnosť: v svetlom režime naozaj biela (plátno je jemne sivé), v tmavom svetlosivý nádych
+      roomEl.classList.add('room-white');
+    } else {
+      roomEl.style.backgroundColor = `rgba(${cr}, ${cg}, ${cb}, ${themeNumber('--room-fill-alpha', 0.16)})`;
+    }
+    if (r.borderColor) roomEl.style.borderColor = r.borderColor;
+    else if (!isLightRoomColor(r.color)) roomEl.style.borderColor = `rgba(${cr}, ${cg}, ${cb}, ${themeNumber('--room-border-alpha', 0.75)})`;
 
     const headerBadge = document.createElement('div');
     headerBadge.className = 'room-header-badge';
@@ -182,10 +191,16 @@ function renderCanvasElements() {
     const inner = document.createElement('div');
     inner.className = 'device-inner';
 
-    const icon = document.createElement('span');
-    icon.className = 'device-icon';
-    icon.innerText = d.icon || '📦';
-    inner.appendChild(icon);
+    const iconSize = Math.max(10, Math.min(24, Math.round(Math.min(dw, dh) * 0.7)));
+    const svg = typeof getDeviceIconSvg === 'function' ? getDeviceIconSvg(d, iconSize) : null;
+    if (svg) {
+      inner.innerHTML = svg;
+    } else {
+      const icon = document.createElement('span');
+      icon.className = 'device-icon';
+      icon.innerText = d.icon || '📦';
+      inner.appendChild(icon);
+    }
 
     devEl.appendChild(inner);
 

@@ -9,7 +9,9 @@
   --sidebar-bg: #f7f8fb;
   --drawbar-bg: #fbfcfd;
   --viewport-bg: #eef1f6;
-  --canvas-bg: #ffffff;
+  --canvas-bg: #f6f7f9;
+  --room-white-bg: #ffffff;
+  --room-white-border: #94a3b8;
   --hover-bg: #f1f4f9;
   --hover-border: #c9d1dd;
 
@@ -50,6 +52,7 @@
   --block-border: #0b0d10;
   --block-shadow: rgba(15, 23, 42, 0.25);
   --block-handle: rgba(255, 255, 255, 0.55);
+  --block-icon: #e8ebef;
   --label-bg: #ffffff;
   --label-border: rgba(15, 23, 42, 0.18);
   --label-text: #1e293b;
@@ -69,6 +72,8 @@
   --drawbar-bg: #2f353f;
   --viewport-bg: #2a2f38;
   --canvas-bg: #353b46;
+  --room-white-bg: rgba(226, 232, 240, 0.12);
+  --room-white-border: #a3aebd;
   --hover-bg: #434b58;
   --hover-border: #5a6473;
 
@@ -108,6 +113,7 @@
   --block-border: #5a6270;
   --block-shadow: rgba(0, 0, 0, 0.35);
   --block-handle: rgba(255, 255, 255, 0.5);
+  --block-icon: #e8ebef;
   --label-bg: #23272e;
   --label-border: rgba(255, 255, 255, 0.18);
   --label-text: #eef1f5;
@@ -635,3 +641,16 @@ footer {
 :root[data-theme="dark"] button.primary,
 :root[data-theme="dark"] .tab-btn.active { background: #3b82f6; border-color: #3b82f6; color: #fff; }
 :root[data-theme="dark"] button.primary:hover { background: #2563eb; }
+
+/* Biela miestnosť */
+.room-element.room-white {
+  background-color: var(--room-white-bg);
+  border-color: var(--room-white-border);
+  box-shadow: 0 1px 4px var(--shadow);
+}
+
+/* SVG ikony blokov */
+.device-svg {
+  color: var(--block-icon);
+  flex-shrink: 0;
+}
