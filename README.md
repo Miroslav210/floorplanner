@@ -11,3 +11,6 @@ Stačí upraviť súbory a pushnúť do vetvy `main`, GitHub Pages stránku o mi
 - `css/style.css` – štýly
 - `js/state.js`, `js/render.js`, `js/main.js` – logika
 - `NEXUS_prizemie_1NP.json` – vzorový projekt (prízemie 1.NP)
+
+## Poznámka
+Stránka sa nasadzuje cez GitHub Pages z vetvy `main` (priečinok root).
