@@ -6,6 +6,9 @@
   <title>Enterprise Network CAD - 2D Pôdorys</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <link rel="stylesheet" href="css/style.css">
+  <script>
+    try { document.documentElement.dataset.theme = localStorage.getItem('fp-theme') || 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }
+  </script>
 </head>
 <body>
   <!-- HEADER -->
@@ -39,6 +42,7 @@
 
     <div class="header-right">
       <input type="file" id="importJsonInput" accept=".json" style="display: none" />
+      <button class="secondary theme-toggle" id="themeToggleBtn" title="Prepnúť svetlý / tmavý režim">🌙 Tmavý režim</button>
       <button class="secondary" id="importJsonBtn">📂 Import JSON</button>
       <button class="secondary" id="exportJsonBtn">💾 Export JSON</button>
       <button class="primary" id="exportImgBtn">📷 PNG</button>

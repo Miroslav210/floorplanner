@@ -25,6 +25,24 @@ let wallLastY = 0;
 
 document.addEventListener('DOMContentLoaded', () => {
   initAppState(null);
+
+  // Svetlý / tmavý režim
+  const themeBtn = document.getElementById('themeToggleBtn');
+  const applyThemeLabel = () => {
+    if (!themeBtn) return;
+    const dark = document.documentElement.dataset.theme === 'dark';
+    themeBtn.innerText = dark ? '☀️ Svetlý režim' : '🌙 Tmavý režim';
+  };
+  if (themeBtn) {
+    applyThemeLabel();
+    themeBtn.onclick = () => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem('fp-theme', next); } catch (e) {}
+      applyThemeLabel();
+      renderAll();
+    };
+  }
   applyCanvasDimensions(appState.canvasWidthMeter, appState.canvasHeightMeter);
   renderAll();
   setupHeaderEvents();
@@ -149,7 +167,7 @@ function setupHeaderEvents() {
     exportImgBtn.onclick = () => {
       const canvasEl = document.getElementById('canvas');
       if (!canvasEl || typeof html2canvas === 'undefined') return;
-      html2canvas(canvasEl, { backgroundColor: '#ffffff' }).then(renderedCanvas => {
+      html2canvas(canvasEl, { backgroundColor: getComputedStyle(document.documentElement).getPropertyValue('--canvas-bg').trim() || '#ffffff' }).then(renderedCanvas => {
         const link = document.createElement('a');
         link.download = `CAD_2D_Podorys_${Date.now()}.png`;
         link.href = renderedCanvas.toDataURL('image/png');

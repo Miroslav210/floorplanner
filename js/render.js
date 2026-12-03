@@ -22,6 +22,28 @@ function toTransparentRoomColor(colorStr, alpha = 0.22) {
   return colorStr;
 }
 
+// Prevedie farbu na [r,g,b]
+function parseRoomRgb(colorStr) {
+  if (!colorStr) return [67, 56, 202];
+  const m = colorStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+  if (m) return [+m[1], +m[2], +m[3]];
+  const h = colorStr.replace('#', '');
+  if (h.length === 6) return [parseInt(h.substr(0, 2), 16), parseInt(h.substr(2, 2), 16), parseInt(h.substr(4, 2), 16)];
+  return [67, 56, 202];
+}
+
+// Biele / takmer biele miestnosti by na svetlom plátne zanikli -> neutrálna sivá
+function roomBaseRgb(colorStr) {
+  const [r, g, b] = parseRoomRgb(colorStr);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.85 ? [100, 116, 139] : [r, g, b];
+}
+
+function themeNumber(name, fallback) {
+  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+  return isNaN(v) ? fallback : v;
+}
+
 function renderAll() {
   renderTabs();
   renderCanvasElements();
@@ -90,8 +112,8 @@ function renderCanvasElements() {
         gEl.style.top = r.y + 'px';
         gEl.style.width = r.w + 'px';
         gEl.style.height = r.h + 'px';
-        gEl.style.background = 'rgba(15, 23, 42, 0.02)';
-        gEl.style.border = '1px dashed rgba(15, 23, 42, 0.18)';
+        gEl.style.background = 'var(--ghost-fill)';
+        gEl.style.border = '1px dashed var(--ghost-border)';
         gEl.style.pointerEvents = 'none';
         canvas.appendChild(gEl);
       });
@@ -112,8 +134,9 @@ function renderCanvasElements() {
     roomEl.style.top = r.y + 'px';
     roomEl.style.width = r.w + 'px';
     roomEl.style.height = r.h + 'px';
-    roomEl.style.backgroundColor = toTransparentRoomColor(r.color, 0.16);
-    roomEl.style.borderColor = r.borderColor || '#6366f1';
+    const [cr, cg, cb] = roomBaseRgb(r.color);
+    roomEl.style.backgroundColor = `rgba(${cr}, ${cg}, ${cb}, ${themeNumber('--room-fill-alpha', 0.16)})`;
+    roomEl.style.borderColor = r.borderColor || `rgba(${cr}, ${cg}, ${cb}, ${themeNumber('--room-border-alpha', 0.75)})`;
 
     const headerBadge = document.createElement('div');
     headerBadge.className = 'room-header-badge';
