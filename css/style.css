@@ -48,11 +48,11 @@
   --ghost-border: rgba(15, 23, 42, 0.18);
 
   /* Bloky zariadení – vždy rovnaké plné tmavé pozadie */
-  --block-bg: #1f2328;
-  --block-border: #0b0d10;
-  --block-shadow: rgba(15, 23, 42, 0.25);
+  --block-bg: #5b6573;
+  --block-border: #3f4752;
+  --block-shadow: rgba(15, 23, 42, 0.18);
   --block-handle: rgba(255, 255, 255, 0.55);
-  --block-icon: #e8ebef;
+  --block-icon: #f1f3f6;
   --label-bg: #ffffff;
   --label-border: rgba(15, 23, 42, 0.18);
   --label-text: #1e293b;
