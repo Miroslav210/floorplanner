@@ -46,6 +46,11 @@
   --room-handle: rgba(15, 23, 42, 0.35);
   --ghost-fill: rgba(15, 23, 42, 0.02);
   --ghost-border: rgba(15, 23, 42, 0.18);
+  --ghost-room-alpha: 0.07;
+  --ghost-device-border: #64748b;
+  --ghost-device-icon: #475569;
+  --ghost-device-bg: rgba(100, 116, 139, 0.08);
+  --ghost-label: #475569;
 
   /* Bloky zariadení – vždy rovnaké plné tmavé pozadie */
   --block-bg: #5b6573;
@@ -108,6 +113,11 @@
   --room-handle: rgba(255, 255, 255, 0.4);
   --ghost-fill: rgba(255, 255, 255, 0.02);
   --ghost-border: rgba(255, 255, 255, 0.18);
+  --ghost-room-alpha: 0.08;
+  --ghost-device-border: #aab3c0;
+  --ghost-device-icon: #c3cad5;
+  --ghost-device-bg: rgba(226, 232, 240, 0.06);
+  --ghost-label: #c3cad5;
 
   --block-bg: #737d8b;
   --block-border: #a3acb8;
@@ -715,3 +725,35 @@ footer {
   border-color: var(--accent-blue);
   color: var(--text-main);
 }
+
+/* Podlažie pod – viditeľné, ale odlíšené (prerušované, bez výplne blokov, nekliknuteľné) */
+.ghost-element { pointer-events: none !important; }
+.room-element.ghost-room {
+  border-width: 1.5px;
+  border-style: dashed;
+  z-index: 0;
+}
+.ghost-label {
+  position: absolute;
+  bottom: 4px;
+  right: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  font-style: italic;
+  color: var(--ghost-label);
+  opacity: 0.85;
+  white-space: nowrap;
+}
+.ghost-device {
+  position: absolute;
+  z-index: 2;
+  border: 1.5px dashed var(--ghost-device-border);
+  background: var(--ghost-device-bg);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ghost-device-icon);
+  opacity: 0.85;
+}
+.ghost-device .device-svg { color: var(--ghost-device-icon); }

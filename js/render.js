@@ -104,20 +104,39 @@ function renderCanvasElements() {
   const floor = getActiveFloor();
   if (!floor) return;
 
-  // 1. Ghost Floor underlay
+  // 1. Podlažie pod (nekliknuteľný podklad: miestnosti aj prvky)
   if (appState.showGhostFloor) {
     const ghostF = getGhostFloor();
-    if (ghostF && ghostF.rooms) {
-      ghostF.rooms.forEach(r => {
+    if (ghostF) {
+      (ghostF.rooms || []).forEach(r => {
+        const [gr, gg, gb] = roomBaseRgb(r.color);
         const gEl = document.createElement('div');
-        gEl.className = 'room-element ghost-element';
+        gEl.className = 'room-element ghost-element ghost-room';
         gEl.style.left = r.x + 'px';
         gEl.style.top = r.y + 'px';
         gEl.style.width = r.w + 'px';
         gEl.style.height = r.h + 'px';
-        gEl.style.background = 'var(--ghost-fill)';
-        gEl.style.border = '1px dashed var(--ghost-border)';
-        gEl.style.pointerEvents = 'none';
+        gEl.style.backgroundColor = `rgba(${gr}, ${gg}, ${gb}, ${themeNumber('--ghost-room-alpha', 0.07)})`;
+        gEl.style.borderColor = `rgba(${gr}, ${gg}, ${gb}, 0.7)`;
+        const label = document.createElement('div');
+        label.className = 'ghost-label';
+        label.innerText = `↓ ${r.name}`;
+        gEl.appendChild(label);
+        canvas.appendChild(gEl);
+      });
+      (ghostF.devices || []).forEach(d => {
+        const dw = d.w || 40;
+        const dh = d.h || 40;
+        const gEl = document.createElement('div');
+        gEl.className = 'ghost-element ghost-device';
+        gEl.style.left = d.x + 'px';
+        gEl.style.top = d.y + 'px';
+        gEl.style.width = dw + 'px';
+        gEl.style.height = dh + 'px';
+        gEl.title = `${d.name} (podlažie pod)`;
+        const size = Math.max(10, Math.min(20, Math.round(Math.min(dw, dh) * 0.6)));
+        const svg = typeof getDeviceIconSvg === 'function' ? getDeviceIconSvg(d, size) : null;
+        gEl.innerHTML = svg || `<span style="font-size:${size - 2}px;opacity:.7">${d.icon || '📦'}</span>`;
         canvas.appendChild(gEl);
       });
     }
