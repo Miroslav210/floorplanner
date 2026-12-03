@@ -149,7 +149,7 @@ function setupHeaderEvents() {
     exportImgBtn.onclick = () => {
       const canvasEl = document.getElementById('canvas');
       if (!canvasEl || typeof html2canvas === 'undefined') return;
-      html2canvas(canvasEl, { backgroundColor: '#1c2331' }).then(renderedCanvas => {
+      html2canvas(canvasEl, { backgroundColor: '#ffffff' }).then(renderedCanvas => {
         const link = document.createElement('a');
         link.download = `CAD_2D_Podorys_${Date.now()}.png`;
         link.href = renderedCanvas.toDataURL('image/png');
@@ -241,7 +241,7 @@ function setupCanvasEvents() {
     if (isWallDrawing && appState.isDrawingWalls) {
       const colorInput = document.getElementById('drawColor');
       const widthSelect = document.getElementById('drawWidth');
-      ctx.strokeStyle = colorInput ? colorInput.value : '#38bdf8';
+      ctx.strokeStyle = colorInput ? colorInput.value : '#334155';
       ctx.lineWidth = widthSelect ? parseInt(widthSelect.value, 10) : 8;
       ctx.lineCap = 'round';
 

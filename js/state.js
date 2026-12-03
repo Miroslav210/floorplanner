@@ -9,7 +9,7 @@ const appState = {
   activeFloorId: null,
 
   isDrawingWalls: false,
-  drawColor: '#38bdf8',
+  drawColor: '#334155',
   drawWidth: 8,
 
   showLabels: true,

@@ -90,8 +90,8 @@ function renderCanvasElements() {
         gEl.style.top = r.y + 'px';
         gEl.style.width = r.w + 'px';
         gEl.style.height = r.h + 'px';
-        gEl.style.background = 'rgba(255, 255, 255, 0.02)';
-        gEl.style.border = '1px dashed rgba(255, 255, 255, 0.15)';
+        gEl.style.background = 'rgba(15, 23, 42, 0.02)';
+        gEl.style.border = '1px dashed rgba(15, 23, 42, 0.18)';
         gEl.style.pointerEvents = 'none';
         canvas.appendChild(gEl);
       });
@@ -112,7 +112,7 @@ function renderCanvasElements() {
     roomEl.style.top = r.y + 'px';
     roomEl.style.width = r.w + 'px';
     roomEl.style.height = r.h + 'px';
-    roomEl.style.backgroundColor = toTransparentRoomColor(r.color, 0.22);
+    roomEl.style.backgroundColor = toTransparentRoomColor(r.color, 0.16);
     roomEl.style.borderColor = r.borderColor || '#6366f1';
 
     const headerBadge = document.createElement('div');
