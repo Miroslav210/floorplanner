@@ -4,6 +4,8 @@
  * Súradnice 3D: X = x/100, Z = y/100, výška (Y) od podlahy podlažia.
  */
 
+import { buildGroups, autoItems, assignPorts, rackLinks, modelInfo, sizeOf } from './rack.js';
+
 export const DEFAULT_SETTINGS = {
   ceilingH: 3.0,      // svetlá výška stropu
   slab: 0.3,          // hrúbka stropnej dosky
@@ -124,11 +126,10 @@ function clean(pts) {
 const norm = n => String(n || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[0-9]/g, '').trim();
 export function roomKind(name) {
   const n = norm(name);
-  if (/cakare|relax|recepc|hala|lobby|open ?space|chodba|vstup|foyer/.test(n)) return 'open';
-  if (/kuchyn/.test(n)) return 'semi';
+  if (/cakare|relax|recepc|hala|lobby|open ?space|chodba|vstup|foyer|kuchyn/.test(n)) return 'open';
   return 'closed';
 }
-function joined(r1, r2) {
+export function joined(r1, r2) {
   // rovnaký názov = jedna miestnosť poskladaná z viacerých blokov (Sklad + Sklad, Archív + Archív),
   // okrem miestností, ktoré bývajú vedľa seba samostatne (kancelárie, zasadačky, WC …)
   if (norm(r1.name) === norm(r2.name) && !/kancel|zasad|wc|toalet|serverov|lab|ucebn|trieda|sprch|satn/.test(norm(r1.name))) return true;
@@ -208,10 +209,12 @@ export function buildModel(building, cablingIn = {}) {
     f.rack.room = f.rooms.find(r => inside(rc, r)) || null;
   });
 
-  // --- Koncové zariadenia, zásuvky, porty, trasy
+  // --- Koncové zariadenia, skupiny miestností, obsah racku, porty, trasy
   const cables = [];
   const typeCounters = {};
+  const racksIn = cablingIn.racks || {};
   floors.forEach(f => {
+    f.groups = buildGroups(f.rooms, joined);
     const tables = f.devices.filter(d => d.kind === 'TABLE');
     const eps = f.devices.filter(d => NET_TYPES[d.kind]);
     eps.forEach(d => {
@@ -220,6 +223,14 @@ export function buildModel(building, cablingIn = {}) {
       d.onDesk = tables.some(t => overlap(t, d));
     });
     eps.sort((a, b) => (a.room ? f.rooms.indexOf(a.room) : 999) - (b.room ? f.rooms.indexOf(b.room) : 999) || a.z - b.z || a.x - b.x);
+    f.endpoints = eps;
+
+    // obsah racku: uložený (ručne upravený) alebo automatický
+    const saved = racksIn[f.id];
+    f.rack.items = saved && saved.items ? JSON.parse(JSON.stringify(saved.items)) : autoItems(f, f.rack.role === 'MDF');
+    f.rack.manual = !!(saved && saved.items);
+    const { res } = assignPorts(f, f.rack.items, overrides);
+    f.switchCount = f.rack.items.filter(it => it.kind === 'sw').length;
 
     const rc = center(f.rack);
     eps.forEach((d, i) => {
@@ -227,7 +238,8 @@ export function buildModel(building, cablingIn = {}) {
       typeCounters[d.kind + f.code] = (typeCounters[d.kind + f.code] || 0) + 1;
       d.label = `${d.kind}${f.code}-${pad(typeCounters[d.kind + f.code], 2)}`;
       const c = center(d);
-      const sw = Math.floor(i / S.portsPerSwitch) + 1, port = (i % S.portsPerSwitch) + 1;
+      const a = res.get(d);
+      const pp = a ? f.rack.items.find(it => it.kind === 'pp' && it.pairSw === a.sw.id) : null;
 
       // Ukončenie kábla (zásuvka)
       let outlet;
@@ -249,13 +261,12 @@ export function buildModel(building, cablingIn = {}) {
 
       cables.push({
         key, floor: f, device: d, type: d.kind, group: t.group, color: t.color, vlan: t.vlan, poe: !!t.poe,
-        outlet, route, mode, length, cat: ov.cat || 'Cat6', ok: length <= S.maxLink,
-        sw: `SW${f.code}-${sw}`, swPort: `Fa0/${port}`, pp: `PP${f.code}-${sw}`, ppPort: pad(port, 2),
+        outlet, route, mode, length, cat: ov.cat || 'Cat6', ok: length <= S.maxLink && !!a,
+        swId: a ? a.sw.id : null, swPort: a ? `Fa0/${a.port}` : '—', portNo: a ? a.port : null, how: a ? a.how : 'bez portu',
+        sw: a ? a.sw.label : 'nepriradené', pp: pp ? pp.label : '—', ppPort: a ? pad(a.port, 2) : '—',
         patchLen: t.mount === 'ceiling' ? 1 : (d.onDesk ? 3 : 2)
       });
     });
-    f.endpoints = eps;
-    f.switchCount = Math.max(1, Math.ceil(eps.length / S.portsPerSwitch));
   });
 
   // --- Páteř (optika) IDF -> MDF
@@ -278,7 +289,13 @@ export function buildModel(building, cablingIn = {}) {
   }
 
   // --- Obsah rackov (42U)
-  floors.forEach(f => { f.rack.units = buildRackUnits(f, mdfInfo); });
+  const idfIdx = (() => { let k = 0; const m = new Map(); floors.forEach(f => { if (f.rack.role === 'IDF') f.rack.items.filter(it => it.kind === 'sw').forEach(sw => m.set(f.id + sw.id, ++k)); }); return (f, it) => m.get(f.id + it.id) || 1; })();
+  floors.forEach(f => {
+    f.rack.units = f.rack.items.map(it => ({ u: it.u, size: sizeOf(it), kind: it.kind, label: it.label, model: modelInfo(it).label, id: it.id }));
+    const used = new Set(); f.rack.units.forEach(un => { for (let k = 0; k < un.size; k++) used.add(un.u + k); });
+    f.rack.freeU = 42 - used.size;
+    f.rack.links = rackLinks(f, f.rack.items, mdfInfo ? mdfInfo.floor : null, idfIdx);
+  });
 
   // --- Predlžovačky pri stoloch (3, 5 alebo 8 zásuviek)
   const powerStrips = [];
@@ -324,43 +341,27 @@ export function computeRoute({ outlet, rack, rc, f, S, mode, lane }) {
   return clean(pts);
 }
 
-function buildRackUnits(f, mdfInfo) {
-  const units = []; // { u (spodný U), size, kind, label, model }
-  let u = 42;
-  const put = (size, kind, label, model = '') => { u -= size; units.push({ u: u + 1, size, kind, label, model }); };
-  for (let s = 1; s <= f.switchCount; s++) {
-    put(1, 'pp', `PP${f.code}-${s}`, 'Patch panel 24× Cat6');
-    put(1, 'mgr', 'Organizér káblov', '1U');
-    put(1, 'sw', `SW${f.code}-${s}`, 'Cisco 3560-24PS (PoE)');
-  }
-  put(1, 'odf', `ODF${f.code}`, 'Optický panel (LC)');
-  if (f.rack.role === 'MDF') {
-    put(1, 'core', 'CORE', 'Cisco 3650-24PS');
-    put(1, 'router', 'R1', 'Cisco ISR 4331');
-  }
-  const free = u;
-  if (free > 3) units.push({ u: 4, size: free - 3, kind: 'free', label: `voľné (${free - 3}U)` });
-  units.push({ u: 3, size: 1, kind: 'pdu', label: 'PDU', model: 'Rozvodný panel 230 V' });
-  units.push({ u: 1, size: 2, kind: 'ups', label: 'UPS', model: 'UPS 1500 VA' });
-  return units;
-}
-
 function buildBom(floors, cables, backbone, powerStrips) {
   const copper = cables.reduce((s, c) => s + c.length, 0);
   const fiber = backbone.reduce((s, c) => s + c.length, 0);
-  const sw = floors.reduce((s, f) => s + f.switchCount, 0);
   const strips = { 3: 0, 5: 0, 8: 0 };
   powerStrips.forEach(p => strips[p.size]++);
+  const rackItems = new Map();
+  floors.forEach(f => f.rack.items.forEach(it => {
+    if (it.kind === 'mgr') return;
+    const k = modelInfo(it).label;
+    rackItems.set(k, (rackItems.get(k) || 0) + 1);
+  }));
   return [
     { item: 'Kábel Cat6 U/UTP (inštalačný)', qty: Math.round(copper), unit: 'm', note: `${Math.ceil(copper / 305)} × box 305 m` },
     { item: 'Optický kábel OM3, 2 vlákna (páteř)', qty: Math.round(fiber), unit: 'm', note: `${backbone.length} trasa(y)` },
     { item: 'Dátová zásuvka Cat6 (RJ45)', qty: cables.filter(c => c.outlet.kind === 'stena').length, unit: 'ks', note: 'stena' },
     { item: 'Stropný bod RJ45 (AP, kamery)', qty: cables.filter(c => c.outlet.kind === 'strop').length, unit: 'ks', note: '' },
-    { item: 'Patch panel 24× Cat6 (1U)', qty: sw, unit: 'ks', note: '' },
-    { item: 'Switch Cisco 3560-24PS (PoE)', qty: sw, unit: 'ks', note: 'prístupová vrstva' },
     { item: 'Patch kábel v racku 0,5 m', qty: cables.length, unit: 'ks', note: 'PP → switch' },
     { item: 'Patch kábel ku zariadeniu 1–3 m', qty: cables.length, unit: 'ks', note: 'zásuvka → zariadenie' },
     { item: 'Rack 42U', qty: floors.length, unit: 'ks', note: floors.filter(f => f.rack.proposed).length ? 'z toho navrhnuté: ' + floors.filter(f => f.rack.proposed).length : '' },
+    ...[...rackItems.entries()].map(([k, v]) => ({ item: k, qty: v, unit: 'ks', note: 'v racku' })),
+    { item: 'Organizér káblov 1U', qty: floors.reduce((s, f) => s + f.rack.items.filter(it => it.kind === 'mgr').length, 0), unit: 'ks', note: 'v racku' },
     { item: 'Predlžovačka 3 zásuvky', qty: strips[3], unit: 'ks', note: '' },
     { item: 'Predlžovačka 5 zásuviek', qty: strips[5], unit: 'ks', note: '' },
     { item: 'Predlžovačka 8 zásuviek', qty: strips[8], unit: 'ks', note: '' }
@@ -381,6 +382,9 @@ export const LEGEND = [
   ['ACS', 'Prístupový systém (čítačka kariet BCU, turniket)'],
   ['ODF', 'Optický rozvádzač (panel, kde končí optika)'],
   ['CORE', 'Hlavný (core) switch v MDF'],
+  ['FW', 'Firewall – chráni sieť pred internetom'],
+  ['NVR', 'Záznamník pre IP kamery'],
+  ['Uplink', 'Prepojenie switcha smerom vyššie (switch → CORE → router)'],
   ['PoE', 'Napájanie cez dátový kábel (telefóny, AP, kamery)'],
   ['VLAN', 'Virtuálna sieť: 10 dáta, 20 VoIP, 30 Wi-Fi, 40 kamery, 50 tlačiarne/TV, 60 prístup'],
   ['Cat6', 'Kategória metalického kábla, max. 90 m od zásuvky po patch panel'],

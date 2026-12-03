@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/PointerLockControls.js';
 import { buildModel, NET_TYPES, CABLE_GROUPS, ROUTE_MODES, LEGEND } from './cabling.js';
+import { CATALOG, UPLINK_KINDS, modelInfo, sizeOf, findFreeU, moveItem } from './rack.js';
 
 // ---------- Stav ----------
 const st = {
@@ -435,7 +436,7 @@ function rackTexture(r) {
   const x = cv.getContext('2d');
   x.fillStyle = '#111827'; x.fillRect(0, 0, cv.width, cv.height);
   x.fillStyle = '#374151'; x.fillRect(4, 0, 8, cv.height); x.fillRect(W - 12, 0, 8, cv.height);
-  const colors = { pp: '#e5e7eb', mgr: '#374151', sw: '#1e3a8a', odf: '#ca8a04', core: '#0f766e', router: '#1d4ed8', pdu: '#92400e', ups: '#0b0f17' };
+  const colors = Object.fromEntries(Object.entries(RACK_COLORS).map(([k, v]) => [k, v[0]]));
   r.units.forEach(it => {
     if (it.kind === 'free') return;
     const y = pad + (42 - (it.u + it.size - 1)) * U;
@@ -444,7 +445,7 @@ function rackTexture(r) {
     if (it.kind === 'pp' || it.kind === 'sw') {
       for (let p = 0; p < 24; p++) { x.fillStyle = it.kind === 'sw' ? '#22c55e' : '#4b5563'; x.fillRect(96 + p * 5.9, y + 3, 4, h - 6); }
     }
-    x.fillStyle = it.kind === 'pp' || it.kind === 'odf' ? '#111827' : '#f8fafc';
+    x.fillStyle = (RACK_COLORS[it.kind] || RACK_COLORS.server)[1];
     x.font = 'bold 10px monospace';
     if (it.kind !== 'mgr') x.fillText(it.label, 20, y + h / 2 + 4);
   });
@@ -528,11 +529,13 @@ function applySelectionLook() {
   const selKey = st.sel && (st.sel.type === 'cable' || st.sel.type === 'bb') ? st.sel.ref.key : null;
   const selDev = st.sel && st.sel.type === 'device' ? st.sel.ref.device : null;
   const selRoom = st.sel && st.sel.type === 'room' ? st.sel.ref.room : null;
+  const selSw = st.sel && st.sel.type === 'switch' ? st.sel.ref : null;
   cableObjs.forEach((o, key) => {
     let on = true;
     if (selKey) on = key === selKey;
     else if (selDev) on = o.cable.device === selDev;
     else if (selRoom) on = o.cable.device && o.cable.device.room === selRoom;
+    else if (selSw) on = o.cable.floor === selSw.floor && o.cable.swId === selSw.id;
     o.mat.opacity = on ? 1 : 0.1;
     o.mat.emissiveIntensity = (selKey && on) ? 0.7 : 0.15;
     const k = (selKey && on) ? 2.4 : 1;
@@ -806,6 +809,7 @@ function renderDetail() {
       <label class="muted" style="display:block;margin-top:6px">Kategória
         <select id="catSel">${['Cat6', 'Cat6A', 'Cat5e'].map(k => `<option ${c.cat === k ? 'selected' : ''}>${k}</option>`).join('')}</select>
       </label>
+      ${portSelects(c)}
     </div>`;
   } else if (s && s.type === 'bb') {
     const b = s.ref;
@@ -824,7 +828,7 @@ function renderDetail() {
       <p class="muted" style="margin-top:8px">Dvojklik na miestnosť v 3D = priblíženie. Esc = späť.</p></div>`;
   }
   // rack – vždy dole v paneli pre aktuálne podlažie, alebo vybraný
-  const rf = s && s.type === 'rack' ? s.ref.floor : (st.floor === 'all' ? st.model.mdf?.floor : st.model.floors[st.floor]);
+  const rf = s && (s.type === 'rack' || s.type === 'switch') ? s.ref.floor : s && s.type === 'cable' ? s.ref.floor : s && s.type === 'device' ? s.ref.floor : (st.floor === 'all' ? st.model.mdf?.floor : st.model.floors[st.floor]);
   if (rf) html += rackCard(rf);
   if (!s) html = summaryCard() + html;
   el.innerHTML = html;
@@ -832,6 +836,24 @@ function renderDetail() {
   if (rs) rs.onchange = () => setOverride(currentCable(), { mode: rs.value });
   const cs = $('catSel');
   if (cs) cs.onchange = () => setOverride(currentCable(), { cat: cs.value });
+  const swS = $('swSel'), poS = $('portSel');
+  if (swS) swS.onchange = () => setOverride(currentCable(), { sw: swS.value, port: null });
+  if (poS) poS.onchange = () => setOverride(currentCable(), { sw: currentCable().swId, port: +poS.value });
+  bindRackEditor();
+}
+
+function portSelects(c) {
+  const f = c.floor;
+  const sws = f.rack.items.filter(it => it.kind === 'sw');
+  const sw = sws.find(x => x.id === c.swId);
+  const usedBy = new Map(st.model.cables.filter(x => x.floor === f && x.swId === c.swId).map(x => [x.portNo, x.device.label]));
+  const n = sw ? modelInfo(sw).ports : 0;
+  let ports = '';
+  for (let p = 1; p <= n; p++) ports += `<option value="${p}" ${p === c.portNo ? 'selected' : ''}>Fa0/${p}${usedBy.has(p) && p !== c.portNo ? ' – ' + usedBy.get(p) : ''}</option>`;
+  return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+    <label class="muted">Switch<select id="swSel">${sws.map(x => `<option value="${x.id}" ${x.id === c.swId ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+    <label class="muted">Port<select id="portSel">${ports}</select></label></div>
+    <p class="muted" style="margin-top:4px">Priradenie: ${c.how}. Obsadený port sa nedá vybrať dvakrát, zariadenie z neho sa presunie na voľný.</p>`;
 }
 
 function currentCable() { const s = st.sel; return s.type === 'cable' ? s.ref : cableFor(s.ref.device); }
@@ -873,28 +895,180 @@ function summaryCard() {
     <p class="muted" style="margin-top:8px">Klik = detail · dvojklik = priblížiť · ľavé tlačidlo otáča, pravé posúva, koliesko zoom · Esc späť.</p></div>`;
 }
 
+const RACK_COLORS = { pp: ['#e5e7eb', '#111827'], mgr: ['#374151', '#9ca3af'], sw: ['#1e3a8a', '#fff'], odf: ['#ca8a04', '#111827'], core: ['#0f766e', '#fff'], router: ['#1d4ed8', '#fff'], fw: ['#b91c1c', '#fff'], server: ['#475569', '#fff'], nvr: ['#7c3aed', '#fff'], shelf: ['#9ca3af', '#111827'], pdu: ['#92400e', '#fff'], ups: ['#0b0f17', '#e5e7eb'], free: ['transparent', '#6b7280'] };
+
 function rackCard(f) {
   const r = f.rack;
-  const U = 11, W = 250, top = 8, left = 26;
-  let svg = `<svg class="rack-svg" viewBox="0 0 ${W + left + 6} ${42 * U + top * 2}" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace,Consolas,monospace">`;
+  const U = 11, W = 250, top = 8, left = 26, linkW = 44;
+  const selId = st.sel && st.sel.type === 'switch' ? st.sel.ref.id : null;
+  let svg = `<svg class="rack-svg" viewBox="0 0 ${W + left + linkW} ${42 * U + top * 2}" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace,Consolas,monospace">`;
   svg += `<rect x="${left - 4}" y="${top - 4}" width="${W + 8}" height="${42 * U + 8}" rx="3" fill="#1f2937"/>`;
   for (let u = 1; u <= 42; u++) {
     const y = top + (42 - u) * U;
     svg += `<text x="${left - 8}" y="${y + U - 2}" font-size="7" text-anchor="end" fill="${isDark() ? '#94a3b8' : '#64748b'}">${u}</text>`;
   }
-  const colors = { pp: ['#e5e7eb', '#111827'], mgr: ['#374151', '#9ca3af'], sw: ['#1e3a8a', '#fff'], odf: ['#ca8a04', '#111827'], core: ['#0f766e', '#fff'], router: ['#1d4ed8', '#fff'], pdu: ['#92400e', '#fff'], ups: ['#0b0f17', '#e5e7eb'], free: ['transparent', '#6b7280'] };
+  const yMid = un => top + (42 - (un.u + un.size - 1)) * U + (un.size * U - 1) / 2;
   r.units.forEach(it => {
     const y = top + (42 - (it.u + it.size - 1)) * U, h = it.size * U - 1;
-    const [bg, fg] = colors[it.kind];
-    svg += `<rect x="${left}" y="${y}" width="${W}" height="${h}" rx="1.5" fill="${bg}" ${it.kind === 'free' ? 'stroke="#4b5563" stroke-dasharray="3 3"' : ''}/>`;
-    if (it.kind === 'pp' || it.kind === 'sw') for (let p = 0; p < 24; p++) svg += `<rect x="${left + 92 + p * 6.4}" y="${y + 2}" width="4.6" height="${h - 4}" fill="${it.kind === 'sw' ? '#22c55e' : '#6b7280'}" opacity=".85"/>`;
-    if (it.kind !== 'mgr') svg += `<text x="${left + 5}" y="${y + h / 2 + 2.5}" font-size="8.5" fill="${fg}" font-weight="700">${it.label}</text>`;
+    const [bg, fg] = RACK_COLORS[it.kind] || RACK_COLORS.server;
+    svg += `<rect x="${left}" y="${y}" width="${W}" height="${h}" rx="1.5" fill="${bg}" ${it.id === selId ? 'stroke="#facc15" stroke-width="2"' : ''}/>`;
+    if (it.kind === 'pp' || it.kind === 'sw') {
+      const n = Math.min(48, it.model.includes('48') ? 48 : 24), pw = 150 / n;
+      for (let p = 0; p < n; p++) svg += `<rect x="${left + 92 + p * pw}" y="${y + 2}" width="${pw * 0.72}" height="${h - 4}" fill="${it.kind === 'sw' ? '#22c55e' : '#6b7280'}" opacity=".85"/>`;
+    }
+    if (it.kind !== 'mgr') svg += `<text x="${left + 5}" y="${y + h / 2 + 3}" font-size="8.5" fill="${fg}" font-weight="700">${esc(it.label)}</text>`;
+  });
+  // uplinky v racku
+  r.links.forEach((l, i) => {
+    const a = r.units.find(un => un.id === l.from.id), b = r.units.find(un => un.id === l.to.id);
+    if (!a || !b) return;
+    const x0 = left + W + 4, xr = x0 + 8 + (i % 5) * 7;
+    svg += `<path d="M${x0} ${yMid(a)} H${xr} V${yMid(b)} H${x0}" fill="none" stroke="#eab308" stroke-width="1.6"/>`;
+    svg += `<circle cx="${x0}" cy="${yMid(a)}" r="1.8" fill="#eab308"/><circle cx="${x0}" cy="${yMid(b)}" r="1.8" fill="#eab308"/>`;
   });
   svg += '</svg>';
-  const legend = r.units.filter(u => !['mgr', 'free'].includes(u.kind)).map(u => `<span>${u.label}</span><span>${u.model || ''}</span>`).join('');
-  return `<div class="card"><h3>🗄️ Rack ${r.code} · ${r.role} · ${esc(f.name)}${r.proposed ? ' <span style="color:#f97316">(navrhnutý)</span>' : ''}</h3>${svg}
-    <div class="kv" style="margin-top:8px">${legend}</div>
+
+  const items = f.rack.items.slice().sort((p, q) => q.u - p.u);
+  const others = f.rack.items;
+  const portUse = id => st.model.cables.filter(c => c.floor === f && c.swId === id).length;
+  const rows = items.map(it => {
+    const cat = CATALOG[it.kind];
+    const mi = modelInfo(it);
+    const [bg] = RACK_COLORS[it.kind] || RACK_COLORS.server;
+    let extra = '';
+    if (it.kind === 'sw') {
+      const gs = f.groups.filter(g => f.endpoints.some(e => e.room && e.room.group === g));
+      const noRoom = f.endpoints.some(e => !e.room);
+      const opts = gs.map(g => ({ key: g.key, name: g.name, n: f.endpoints.filter(e => e.room && e.room.group === g).length }));
+      if (noRoom) opts.push({ key: 'g:none', name: 'Mimo miestností (chodba)', n: f.endpoints.filter(e => !e.room).length });
+      const chosen = (it.rooms || []);
+      extra += `<details class="ri-rooms"><summary>Miestnosti: ${chosen.length ? esc(opts.filter(o => chosen.includes(o.key)).map(o => o.name).join(', ')) : '<i>žiadne</i>'} · porty ${portUse(it.id)}/${mi.ports}</summary>
+        ${opts.map(o => `<label><input type="checkbox" data-act="room" data-id="${it.id}" data-key="${o.key}" ${chosen.includes(o.key) ? 'checked' : ''}/> ${esc(o.name)} <span class="muted">(${o.n})</span></label>`).join('')}
+      </details>`;
+    }
+    if (it.kind === 'pp') {
+      extra += `<div class="ri-line">pre switch <select data-act="pair" data-id="${it.id}"><option value="">—</option>${others.filter(o => o.kind === 'sw').map(o => `<option value="${o.id}" ${it.pairSw === o.id ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>`;
+    }
+    if (UPLINK_KINDS.includes(it.kind)) {
+      const ul = it.uplink || {};
+      extra += `<div class="ri-line">uplink <input data-act="ulport" data-id="${it.id}" value="${esc(ul.port || '')}" placeholder="port" size="6"/> →
+        <select data-act="ulto" data-id="${it.id}"><option value="">—</option>${others.filter(o => o !== it && ['sw', 'core', 'router', 'fw', 'odf', 'server', 'nvr'].includes(o.kind)).map(o => `<option value="${o.id}" ${ul.to === o.id ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+        <input data-act="ultoport" data-id="${it.id}" value="${esc(ul.toPort || '')}" placeholder="port" size="6"/></div>`;
+    }
+    return `<div class="ri" data-id="${it.id}">
+      <div class="ri-head"><span class="room-swatch" style="background:${bg === 'transparent' ? '#6b7280' : bg}"></span>
+        <input class="ri-name" data-act="label" data-id="${it.id}" value="${esc(it.label)}"/>
+        <span class="ri-u">U${it.u}${mi.size > 1 ? '–' + (it.u + mi.size - 1) : ''}</span>
+        <button data-act="up" data-id="${it.id}" title="Posunúť hore">▲</button><button data-act="down" data-id="${it.id}" title="Posunúť dole">▼</button>
+        ${it.kind === 'sw' ? `<button data-act="show" data-id="${it.id}" title="Zvýrazniť káble tohto switcha">👁</button>` : ''}
+        <button data-act="del" data-id="${it.id}" title="Odstrániť" class="delete">✕</button></div>
+      <div class="ri-line" style="display:block"><select data-act="model" style="width:100%" data-id="${it.id}">${Object.entries(cat ? cat.models : {}).map(([k, m]) => `<option value="${k}" ${it.model === k ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
+      ${extra}
+    </div>`;
+  }).join('');
+
+  const links = r.links.map(l => `<div class="mono-s">${esc(l.from.label)} ${esc(l.fromPort)} → ${esc(l.to.label)} ${esc(l.toPort)}${l.remote ? ' → optika → ' + esc(l.remote) : ''}</div>`).join('');
+  const unassigned = st.model.cables.filter(c => c.floor === f && !c.swId).length;
+  const outside = st.model.cables.filter(c => c.floor === f && c.how === 'mimo priradenia').length;
+
+  return `<div class="card rack-card" data-floor="${f.index}"><h3>🗄️ Rack ${r.code} · ${r.role} · ${esc(f.name)}${r.proposed ? ' <span style="color:#f97316">(navrhnutý)</span>' : ''}</h3>${svg}
+    ${unassigned ? `<p class="warn" style="margin:6px 0">⚠ ${unassigned} zariadení nemá port, pridaj switch.</p>` : ''}
+    ${outside ? `<p class="muted" style="margin:6px 0;color:var(--accent-orange)">${outside} zariadení je na switchi, ktorý nemá priradenú ich miestnosť.</p>` : ''}
+    <div class="rack-tools">
+      <select id="rackAddKind">${Object.entries(CATALOG).map(([k, c]) => `<option value="${k}">${c.name}</option>`).join('')}</select>
+      <button id="rackAddBtn" class="primary">+ Pridať</button>
+      ${r.manual ? '<button id="rackResetBtn" title="Zahodí ručné úpravy racku">↺ Automaticky</button>' : ''}
+      <span class="muted">voľné ${r.freeU}U</span>
+    </div>
+    <div class="rack-items">${rows}</div>
+    ${links ? `<div class="side-title" style="margin-top:10px">Prepojenia (uplinky)</div>${links}` : ''}
     <p class="muted" style="margin-top:6px">Port patch panelu = rovnaké číslo portu na switchi (PP1-2:05 → SW1-2 Fa0/5).</p></div>`;
+}
+
+function bindRackEditor() {
+  const card = document.querySelector('.rack-card');
+  if (!card) return;
+  const fi = +card.dataset.floor;
+  const edit = fn => {
+    const f = st.model.floors[fi];
+    const R = st.data.cabling.racks || (st.data.cabling.racks = {});
+    if (!R[f.id]) R[f.id] = { items: JSON.parse(JSON.stringify(f.rack.items)) };
+    const items = R[f.id].items;
+    if (fn(items, f) === false) return;
+    recompute();
+    const nf = st.model.floors[fi];
+    if (!st.sel || st.sel.type === 'rack' || st.sel.type === 'switch') st.sel = st.sel && st.sel.type === 'switch' ? { type: 'switch', ref: { floor: nf, id: st.sel.ref.id } } : { type: 'rack', ref: { floor: nf } };
+    const keepScroll = $('detail').scrollTop;
+    rebuildAll();
+    $('detail').scrollTop = keepScroll;
+  };
+  const byId = (items, id) => items.find(x => x.id === id);
+  card.querySelectorAll('[data-act]').forEach(el => {
+    const act = el.dataset.act, id = el.dataset.id;
+    const ev = el.tagName === 'BUTTON' ? 'click' : 'change';
+    el.addEventListener(ev, () => {
+      if (act === 'show') {
+        const f = st.model.floors[fi];
+        st.sel = { type: 'switch', ref: { floor: f, id } };
+        applySelectionLook(); renderDetail(); renderBottom(true);
+        return;
+      }
+      edit((items, f) => {
+        const it = byId(items, id);
+        if (!it) return false;
+        if (act === 'label') it.label = el.value.trim() || it.label;
+        else if (act === 'model') { it.model = el.value; const s = sizeOf(it); if (findFreeU(items, s, it) === null) return false; const clash = items.some(x => x !== it && x.u < it.u + s && x.u + sizeOf(x) > it.u); if (clash) it.u = findFreeU(items, s, it); }
+        else if (act === 'up') moveItem(items, id, 1);
+        else if (act === 'down') moveItem(items, id, -1);
+        else if (act === 'del') {
+          items.splice(items.indexOf(it), 1);
+          items.forEach(x => { if (x.pairSw === id) x.pairSw = ''; if (x.uplink && x.uplink.to === id) x.uplink.to = ''; });
+        }
+        else if (act === 'room') {
+          it.rooms = it.rooms || [];
+          if (el.checked) {
+            items.forEach(x => { if (x.kind === 'sw' && x !== it && x.rooms) x.rooms = x.rooms.filter(k => k !== el.dataset.key); });
+            it.rooms.push(el.dataset.key);
+          } else it.rooms = it.rooms.filter(k => k !== el.dataset.key);
+        }
+        else if (act === 'pair') { items.forEach(x => { if (x.kind === 'pp' && x.pairSw === el.value) x.pairSw = ''; }); it.pairSw = el.value; }
+        else if (act === 'ulport') it.uplink = { ...(it.uplink || {}), port: el.value.trim() };
+        else if (act === 'ulto') it.uplink = { ...(it.uplink || {}), to: el.value };
+        else if (act === 'ultoport') it.uplink = { ...(it.uplink || {}), toPort: el.value.trim() };
+      });
+    });
+  });
+  const add = $('rackAddBtn');
+  if (add) add.onclick = () => edit((items, f) => {
+    const kind = $('rackAddKind').value;
+    const model = Object.keys(CATALOG[kind].models)[0];
+    const n = items.filter(x => x.kind === kind).length + 1;
+    const uid = kind + Date.now().toString(36);
+    const it = { id: uid, kind, model, label: kind === 'sw' ? `SW${f.code}-${n}` : kind === 'pp' ? `PP${f.code}-${n}` : `${CATALOG[kind].name.split(' ')[0]} ${n}` };
+    const u = findFreeU(items, kind === 'sw' ? 2 : sizeOf(it)) ?? findFreeU(items, sizeOf(it));
+    if (u === null) { alert('V racku už nie je voľné miesto.'); return false; }
+    it.u = u;
+    if (kind === 'sw') {
+      it.rooms = [];
+      const core = items.find(x => x.kind === 'core');
+      it.uplink = core ? { port: 'Gi0/1', to: core.id, toPort: '' } : { port: 'Gi0/1', to: (items.find(x => x.kind === 'odf') || {}).id || '', toPort: '' };
+      items.push(it);
+      // k switchu rovno patch panel nad neho
+      const pu = items.some(x => x.u === u + 1) ? findFreeU(items, 1) : u + 1;
+      if (pu !== null) items.push({ id: 'pp' + Date.now().toString(36), kind: 'pp', model: 'PP24', label: `PP${f.code}-${items.filter(x => x.kind === 'pp').length + 1}`, pairSw: uid, u: pu });
+      return;
+    }
+    items.push(it);
+  });
+  const reset = $('rackResetBtn');
+  if (reset) reset.onclick = () => {
+    const f = st.model.floors[fi];
+    delete st.data.cabling.racks[f.id];
+    Object.keys(st.data.cabling.overrides).forEach(k => { if (k.startsWith(f.id + ':')) { delete st.data.cabling.overrides[k].sw; delete st.data.cabling.overrides[k].port; } });
+    recompute();
+    st.sel = { type: 'rack', ref: { floor: st.model.floors[fi] } };
+    rebuildAll();
+  };
 }
 
 // ---------- UI: tabuľka dole ----------
@@ -910,7 +1084,7 @@ function renderBottom(scrollToSel = false) {
   }
   const s = st.sel;
   const isSel = c => s && ((s.type === 'cable' && s.ref.key === c.key) || (s.type === 'device' && s.ref.device === c.device));
-  const inRoom = c => s && s.type === 'room' && c.device.room === s.ref.room;
+  const inRoom = c => s && ((s.type === 'room' && c.device.room === s.ref.room) || (s.type === 'switch' && c.floor === s.ref.floor && c.swId === s.ref.id));
   body.innerHTML = `<table class="grid"><thead><tr><th>Zariadenie</th><th>Typ</th><th>Miestnosť</th><th>Zásuvka</th><th>Patch panel</th><th>Switch port</th><th>VLAN</th><th>Vedenie</th><th>Kábel</th><th>Dĺžka</th><th></th></tr></thead><tbody>${cs.map(c => `
     <tr data-key="${c.key}" class="${isSel(c) || inRoom(c) ? 'sel' : ''}">
       <td class="mono"><span class="dot" style="display:inline-block;background:${c.color};margin-right:5px"></span>${c.device.label}</td>
@@ -982,6 +1156,7 @@ $('exportJsonBtn').onclick = () => {
 $('exportCsvBtn').onclick = () => {
   const rows = [['Podlazie', 'Zariadenie', 'Typ', 'Miestnost', 'Zasuvka', 'Patch panel', 'Port PP', 'Switch', 'Port switcha', 'VLAN', 'Vedenie', 'Kabel', 'Dlzka (m)']];
   st.model.cables.forEach(c => rows.push([c.floor.name, c.device.label, NET_TYPES[c.type].label, c.device.room ? c.device.room.name : '', c.outlet.id, c.pp, c.ppPort, c.sw, c.swPort, c.vlan, c.mode, c.cat, c.length.toFixed(1).replace('.', ',')]));
+  st.model.floors.forEach(f => f.rack.links.forEach(l => rows.push([f.name, l.from.label, 'Uplink (' + l.medium + ')', 'Rack ' + f.rack.code, '', l.to.label, l.toPort, l.from.label, l.fromPort, '', l.remote ? 'optika → ' + l.remote : 'v racku', l.remote ? 'OM3' : 'patch Cat6', ''])));
   st.model.backbone.forEach(b => rows.push([b.from.name, 'ODF' + b.from.code, 'Páteř optika', '', '', '', '', 'CORE', 'Gi1/1/' + b.from.code, '', 'stúpačka', b.cat, String(b.length)]));
   download('porty_packet_tracer.csv', '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n'), 'text/csv');
 };
