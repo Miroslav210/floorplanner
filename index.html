@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enterprise Network CAD - 2D Pôdorys</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- HEADER -->
+  <header>
+    <div class="brand">
+      <button class="secondary" id="toggleSidebarBtn" title="Prepnúť Sidebar">☰ Menu</button>
+      <h1>Enterprise Network CAD</h1>
+      <div class="page-switcher">
+        <span class="page-tab active">1. 2D Pôdorys</span>
+        <a href="3d.html" class="page-tab">2. 3D Kabeláž & Rack</a>
+      </div>
+    </div>
+
+    <div class="header-mid">
+      <div class="nav-group">
+        <span class="tab-label" style="color: var(--accent-blue);">Budova:</span>
+        <div class="tabs-container" id="buildingTabsContainer"></div>
+        <input type="text" id="newBuildingInput" placeholder="Názov" style="width: 74px;" />
+        <button id="addBuildingBtn">+ Nová</button>
+        <button class="delete" id="deleteBuildingBtn" title="Vymazať budovu">🗑️</button>
+      </div>
+
+      <div class="nav-group">
+        <span class="tab-label" style="color: var(--accent-orange);">Podlažie:</span>
+        <div class="tabs-container" id="floorTabsContainer"></div>
+        <input type="text" id="newFloorInput" placeholder="Názov" style="width: 66px;" />
+        <button id="addCustomFloorBtn">+ Nové NP</button>
+        <button class="delete" id="deleteFloorBtn" title="Vymazať podlažie">🗑️</button>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <input type="file" id="importJsonInput" accept=".json" style="display: none" />
+      <button class="secondary" id="importJsonBtn">📂 Import JSON</button>
+      <button class="secondary" id="exportJsonBtn">💾 Export JSON</button>
+      <button class="primary" id="exportImgBtn">📷 PNG</button>
+    </div>
+  </header>
+
+  <!-- DRAW & CONTROL BAR -->
+  <div class="draw-bar">
+    <span style="font-weight: 700; color: var(--accent-blue);">Steny:</span>
+    <button id="toggleDrawBtn" class="secondary">✏️ Zapnúť Kreslenie</button>
+    <label>Farba: <input type="color" id="drawColor" value="#38bdf8" /></label>
+    <label>Hrúbka:
+      <select id="drawWidth">
+        <option value="8">8px (Obvodová)</option>
+        <option value="4">4px (Priečka)</option>
+      </select>
+    </label>
+    <button id="clearCanvasBtn" class="delete">🗑️ Vymazať steny</button>
+
+    <span class="bar-divider"></span>
+
+    <label style="cursor: pointer; color: var(--accent-blue); font-weight: 600;">
+      <input type="checkbox" id="showLabelsToggle" checked /> 🏷️ Názvy blokov
+    </label>
+
+    <label style="cursor: pointer; color: var(--accent-orange); font-weight: 600;">
+      <input type="checkbox" id="showDimsToggle" /> 📐 Rozmery blokov
+    </label>
+
+    <label style="cursor: pointer;">
+      <input type="checkbox" id="ghostFloorToggle" checked /> 👁️ Podlažie pod
+    </label>
+
+    <span class="bar-divider"></span>
+
+    <span style="font-weight: 700; color: var(--text-muted);">Plocha:</span>
+    <label>Š: <input type="number" id="canvasWidthMeter" value="27.5" step="0.5" style="width: 50px;" min="5" max="100" />m</label>
+    <label>V: <input type="number" id="canvasHeightMeter" value="15.6" step="0.5" style="width: 50px;" min="5" max="100" />m</label>
+  </div>
+
+  <!-- MAIN APP CONTAINER -->
+  <div class="app-container">
+    <!-- SIDEBAR -->
+    <sidebar id="mainSidebar">
+      <div class="section-box">
+        <div class="section-title">⚡ Akcie & Výber</div>
+        <div class="input-group">
+          <button class="secondary" id="duplicateBtn">📋 Duplikovať (Ctrl+D)</button>
+          <button class="secondary" id="rotateBtn">🔄 Otočiť o 90° (R)</button>
+          <button class="secondary" id="groupRoomsBtn">🔗 Zoskupiť L-tvar</button>
+          <button class="secondary" id="ungroupRoomsBtn">🔓 Rozpojiť zoskupenie</button>
+          <button class="delete" id="deleteSelectedBtn">🗑️ Vymazať Vybrané (Del)</button>
+        </div>
+      </div>
+
+      <div class="section-box">
+        <div class="section-title">🏠 Miestnosti (krok 50 cm)</div>
+        <div class="input-group">
+          <div style="display: flex; gap: 5px; align-items: center;">
+            <input type="text" id="roomName" placeholder="Názov miestnosti" value="Serverovňa" style="flex: 1;" />
+            <input type="color" id="roomColorInput" value="#6366f1" title="Farba miestnosti" style="width: 32px; height: 24px;" />
+          </div>
+          <button class="primary" id="addRoomBtn">+ Vložiť Miestnosť</button>
+          <button class="secondary" id="changeRoomColorBtn">🎨 Zmeniť farbu vybranej</button>
+        </div>
+      </div>
+
+      <div class="section-box">
+        <div class="section-title">📦 Prvky (Bloky, krok 10 cm)</div>
+        <div class="input-group">
+          <select id="deviceType">
+            <optgroup label="Koncové Zariadenia">
+              <option value="💻|PC Desktop|PC-PT|60|50|endpoint">💻 PC Desktop (60×50 cm)</option>
+              <option value="💻|Laptop|Laptop-PT|50|40|endpoint">💻 Laptop (50×40 cm)</option>
+              <option value="☎️|IP Phone|IP-Phone|30|30|endpoint">☎️ Cisco IP Phone (30×30 cm)</option>
+              <option value="🖨️|Tlačiareň|Printer|60|50|endpoint">🖨️ Tlačiareň (60×50 cm)</option>
+              <option value="📶|Wi-Fi AP|AP-2702i|30|30|endpoint">📶 Wi-Fi AP LAP-2702i (30×30 cm)</option>
+            </optgroup>
+
+            <optgroup label="Prístup & Bezpečnosť">
+              <option value="🎴|BCU Čítačka|BCU-MCU|30|30|security">🎴 BCU Čítačka (30×30 cm)</option>
+              <option value="🎥|IP Kamera|IP-Cam|40|40|security">🎥 IP Kamera (40×40 cm)</option>
+              <option value="🚪|Dvere|Door|90|20|arch">🚪 Dvere (90×20 cm)</option>
+              <option value="🚧|Turniket|Turniket|120|60|security">🚧 Turniket (120×60 cm)</option>
+              <option value="💁|Recepcia|Recepcia|200|90|furniture">💁 Recepcia (200×90 cm)</option>
+            </optgroup>
+
+            <optgroup label="Nábytok & Konštrukcia">
+              <option value="🪑|Pracovný stôl|Stol|140|70|furniture">🪑 Pracovný stôl (140×70 cm)</option>
+              <option value="🪑|Zasadací stôl|VelkyStol|240|110|furniture">🪑 Zasadací stôl (240×110 cm)</option>
+              <option value="📺|TV / Projektor|TV|120|20|furniture">📺 TV / Projektor (120×20 cm)</option>
+              <option value="🏛️|Stĺp|Stlp|40|40|arch">🏛️ Stĺp / Nosník (40×40 cm)</option>
+              <option value="🪜|Schodisko|Schody|240|120|arch">🪜 Schodisko (240×120 cm)</option>
+            </optgroup>
+          </select>
+
+          <button id="addDeviceBtn" class="primary">+ Vložiť Blok</button>
+        </div>
+      </div>
+
+      <div class="section-box">
+        <div class="section-title">📊 Súpis prvkov (BOM)</div>
+        <div id="bomList" class="bom-container"></div>
+      </div>
+    </sidebar>
+
+    <!-- VIEWPORT / CANVAS -->
+    <div id="viewport">
+      <div id="canvas">
+        <canvas id="draw-layer" width="2750" height="1560"></canvas>
+        <div id="selection-box"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FOOTER -->
+  <footer>
+    <div id="cursorPos">Súradnice: 0.00m, 0.00m</div>
+    <div id="roomCount">Miestnosti: 0</div>
+    <div id="devCount">Bloky: 0</div>
+    <div id="selectedCount">Vybrané: 0</div>
+    <div id="canvasSizeDisplay">Plocha: 27.5m × 15.6m</div>
+  </footer>
+
+  <!-- SKRIPTY -->
+  <script src="js/state.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

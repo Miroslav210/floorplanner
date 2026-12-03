@@ -1,0 +1,251 @@
+/**
+ * Enterprise Network CAD - Primitive Block Render Engine
+ * Page 1: 2D Floorplanner
+ */
+
+function toTransparentRoomColor(colorStr, alpha = 0.22) {
+  if (!colorStr) return `rgba(67, 56, 202, ${alpha})`;
+
+  const rgbMatch = colorStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+  if (rgbMatch) {
+    return `rgba(${rgbMatch[1]}, ${rgbMatch[2]}, ${rgbMatch[3]}, ${alpha})`;
+  }
+
+  const hexMatch = colorStr.replace('#', '');
+  if (hexMatch.length === 6) {
+    const r = parseInt(hexMatch.substring(0, 2), 16);
+    const g = parseInt(hexMatch.substring(2, 4), 16);
+    const b = parseInt(hexMatch.substring(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+
+  return colorStr;
+}
+
+function renderAll() {
+  renderTabs();
+  renderCanvasElements();
+  renderWallCanvas();
+  renderBom();
+  updateFooterAndSize();
+}
+
+function renderTabs() {
+  const bContainer = document.getElementById('buildingTabsContainer');
+  const fContainer = document.getElementById('floorTabsContainer');
+
+  if (bContainer) {
+    bContainer.innerHTML = '';
+    appState.buildings.forEach(b => {
+      const btn = document.createElement('button');
+      btn.className = `tab-btn ${b.id === appState.activeBuildingId ? 'active' : ''}`;
+      btn.innerText = b.name;
+      btn.onclick = () => {
+        appState.activeBuildingId = b.id;
+        appState.activeFloorId = b.floors[0].id;
+        appState.selectedIds = [];
+        renderAll();
+      };
+      bContainer.appendChild(btn);
+    });
+  }
+
+  if (fContainer) {
+    fContainer.innerHTML = '';
+    const activeB = getActiveBuilding();
+    if (activeB) {
+      activeB.floors.forEach(f => {
+        const btn = document.createElement('button');
+        btn.className = `tab-btn ${f.id === appState.activeFloorId ? 'active' : ''}`;
+        btn.innerText = f.name;
+        btn.onclick = () => {
+          appState.activeFloorId = f.id;
+          appState.selectedIds = [];
+          renderAll();
+        };
+        fContainer.appendChild(btn);
+      });
+    }
+  }
+}
+
+function renderCanvasElements() {
+  const canvas = document.getElementById('canvas');
+  if (!canvas) return;
+
+  const elements = canvas.querySelectorAll('.room-element, .device-element, .ghost-element');
+  elements.forEach(el => el.remove());
+
+  const floor = getActiveFloor();
+  if (!floor) return;
+
+  // 1. Ghost Floor underlay
+  if (appState.showGhostFloor) {
+    const ghostF = getGhostFloor();
+    if (ghostF && ghostF.rooms) {
+      ghostF.rooms.forEach(r => {
+        const gEl = document.createElement('div');
+        gEl.className = 'room-element ghost-element';
+        gEl.style.left = r.x + 'px';
+        gEl.style.top = r.y + 'px';
+        gEl.style.width = r.w + 'px';
+        gEl.style.height = r.h + 'px';
+        gEl.style.background = 'rgba(255, 255, 255, 0.02)';
+        gEl.style.border = '1px dashed rgba(255, 255, 255, 0.15)';
+        gEl.style.pointerEvents = 'none';
+        canvas.appendChild(gEl);
+      });
+    }
+  }
+
+  // 2. Rooms
+  floor.rooms = floor.rooms || [];
+  floor.rooms.forEach(r => {
+    const isSelected = appState.selectedIds.includes(r.id);
+    const isGrouped = Boolean(r.groupId);
+
+    const roomEl = document.createElement('div');
+    roomEl.className = `room-element ${isSelected ? 'selected' : ''} ${isGrouped ? 'grouped' : ''}`;
+    roomEl.dataset.id = r.id;
+    roomEl.dataset.type = 'room';
+    roomEl.style.left = r.x + 'px';
+    roomEl.style.top = r.y + 'px';
+    roomEl.style.width = r.w + 'px';
+    roomEl.style.height = r.h + 'px';
+    roomEl.style.backgroundColor = toTransparentRoomColor(r.color, 0.22);
+    roomEl.style.borderColor = r.borderColor || '#6366f1';
+
+    const headerBadge = document.createElement('div');
+    headerBadge.className = 'room-header-badge';
+
+    const titleDiv = document.createElement('div');
+    titleDiv.className = 'room-title';
+    titleDiv.innerHTML = `<span>${r.icon || '🏢'}</span> ${r.name}${isGrouped ? ' 🔗' : ''}`;
+
+    const dimDiv = document.createElement('div');
+    dimDiv.className = 'room-dimensions';
+    dimDiv.innerText = `${(r.w / 100).toFixed(2)}m × ${(r.h / 100).toFixed(2)}m`;
+
+    headerBadge.appendChild(titleDiv);
+    headerBadge.appendChild(dimDiv);
+    roomEl.appendChild(headerBadge);
+
+    const resizeHandle = document.createElement('div');
+    resizeHandle.className = 'room-resize-handle';
+    resizeHandle.dataset.id = r.id;
+    resizeHandle.title = 'Potiahni pre zmenu veľkosti miestnosti (krok 50 cm)';
+    roomEl.appendChild(resizeHandle);
+
+    canvas.appendChild(roomEl);
+  });
+
+  // 3. Primitive Blocks (Zariadenia, dvere, nábytok ako jednoduché bloky)
+  floor.devices = floor.devices || [];
+  floor.devices.forEach(d => {
+    const dw = d.w || 40;
+    const dh = d.h || 40;
+    const catClass = d.category ? `cat-${d.category}` : 'cat-endpoint';
+
+    const devEl = document.createElement('div');
+    devEl.className = `device-element ${catClass} ${appState.selectedIds.includes(d.id) ? 'selected' : ''}`;
+    devEl.dataset.id = d.id;
+    devEl.dataset.type = 'device';
+    devEl.style.left = d.x + 'px';
+    devEl.style.top = d.y + 'px';
+    devEl.style.width = dw + 'px';
+    devEl.style.height = dh + 'px';
+    devEl.title = `${d.name} (${dw}×${dh} cm)`;
+
+    const inner = document.createElement('div');
+    inner.className = 'device-inner';
+
+    const icon = document.createElement('span');
+    icon.className = 'device-icon';
+    icon.innerText = d.icon || '📦';
+    inner.appendChild(icon);
+
+    devEl.appendChild(inner);
+
+    const devResize = document.createElement('div');
+    devResize.className = 'device-resize-handle';
+    devResize.dataset.id = d.id;
+    devResize.title = 'Potiahni pre zmenu veľkosti bloku (krok 10 cm)';
+    devEl.appendChild(devResize);
+
+    if (appState.showLabels) {
+      const labelBadge = document.createElement('div');
+      labelBadge.className = 'device-badge-label';
+      labelBadge.innerText = d.name;
+      devEl.appendChild(labelBadge);
+    }
+
+    if (appState.showDims) {
+      const dimsBadge = document.createElement('div');
+      dimsBadge.className = 'device-badge-dims';
+      dimsBadge.innerText = `${(dw / 100).toFixed(2)}m×${(dh / 100).toFixed(2)}m`;
+      devEl.appendChild(dimsBadge);
+    }
+
+    canvas.appendChild(devEl);
+  });
+}
+
+function renderWallCanvas() {
+  const drawCanvas = document.getElementById('draw-layer');
+  if (!drawCanvas) return;
+  const ctx = drawCanvas.getContext('2d');
+  ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+
+  const floor = getActiveFloor();
+  if (floor && floor.drawData) {
+    const img = new Image();
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0);
+    };
+    img.src = floor.drawData;
+  }
+}
+
+function renderBom() {
+  const bomList = document.getElementById('bomList');
+  if (!bomList) return;
+
+  const floor = getActiveFloor();
+  if (!floor) return;
+
+  const counts = {};
+  (floor.devices || []).forEach(d => {
+    const label = d.name || 'Blok';
+    counts[label] = (counts[label] || 0) + 1;
+  });
+
+  let html = '';
+  for (const [name, count] of Object.entries(counts)) {
+    html += `
+      <div class="bom-row">
+        <span>${name}:</span>
+        <span class="count">${count}x</span>
+      </div>
+    `;
+  }
+
+  if (Object.keys(counts).length === 0) {
+    html = '<div style="color:var(--text-muted);font-size:10px;">Žiadne bloky na podlaží</div>';
+  }
+
+  bomList.innerHTML = html;
+}
+
+function updateFooterAndSize() {
+  const floor = getActiveFloor();
+
+  const rCount = document.getElementById('roomCount');
+  const dCount = document.getElementById('devCount');
+  const sCount = document.getElementById('selectedCount');
+  const sizeDisplay = document.getElementById('canvasSizeDisplay');
+
+  if (rCount && floor) rCount.innerText = `Miestnosti: ${floor.rooms ? floor.rooms.length : 0}`;
+  if (dCount && floor) dCount.innerText = `Bloky: ${floor.devices ? floor.devices.length : 0}`;
+  if (sCount) sCount.innerText = `Vybrané: ${appState.selectedIds.length}`;
+  if (sizeDisplay) sizeDisplay.innerText = `Plocha: ${appState.canvasWidthMeter}m × ${appState.canvasHeightMeter}m`;
+}
