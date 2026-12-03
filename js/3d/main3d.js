@@ -455,13 +455,54 @@ function wallMount(f, x, z) {
   ].sort((p, q) => p.dist - q.dist);
   return c[0];
 }
-/** Na ktorej strane stola sedí človek (smer od stola k stoličke). */
-function deskFacing(f, t) {
-  const r = roomAt(f, t.x + t.w / 2, t.z + t.d / 2);
-  const cx = r ? r.x + r.w / 2 : t.x, cz = r ? r.z + r.d / 2 : t.z;
-  if (t.w >= t.d) return { x: 0, z: (cz - (t.z + t.d / 2)) >= 0 ? 1 : -1 };
-  return { x: (cx - (t.x + t.w / 2)) >= 0 ? 1 : -1, z: 0 };
+/**
+ * Na ktorej strane stola sedí človek (smer od stola k stoličke) pre zariadenie v bode (px, pz).
+ * 1. ak je za jednou hranou stena alebo iný stôl bližšie ako 55 cm (napr. dva stoly
+ *    chrbtom k sebe), sedí sa na druhej strane,
+ * 2. hlboký stôl so zariadeniami na oboch polovicach → každý sedí pri bližšej hrane,
+ * 3. inak smerom do stredu miestnosti.
+ */
+function deskFacing(f, t, px = null, pz = null) {
+  const alongX = t.w >= t.d;
+  const tcx = t.x + t.w / 2, tcz = t.z + t.d / 2;
+  const dirs = alongX ? [{ x: 0, z: -1 }, { x: 0, z: 1 }] : [{ x: -1, z: 0 }, { x: 1, z: 0 }];
+  const edge = dir => alongX ? (dir.z < 0 ? t.z : t.z + t.d) : (dir.x < 0 ? t.x : t.x + t.w);
+  const lo = alongX ? t.x : t.z, hi = alongX ? t.x + t.w : t.z + t.d;
+  const tables = f.devices.filter(x => x.kind === 'TABLE' && x !== t);
+  const r = roomAt(f, tcx, tcz);
+  // voľné miesto za hranou stola (k stene alebo k susednému stolu)
+  const clearance = dir => {
+    const e = edge(dir);
+    let c = !r ? 9 : alongX ? (dir.z < 0 ? e - r.z : r.z + r.d - e) : (dir.x < 0 ? e - r.x : r.x + r.w - e);
+    tables.forEach(o => {
+      const olo = alongX ? o.x : o.z, ohi = alongX ? o.x + o.w : o.z + o.d;
+      if (Math.min(hi, ohi) - Math.max(lo, olo) < 0.2) return;
+      const gap = alongX ? (dir.z < 0 ? e - (o.z + o.d) : o.z - e) : (dir.x < 0 ? e - (o.x + o.w) : o.x - e);
+      if (gap > -0.05) c = Math.min(c, Math.max(0, gap));
+    });
+    return c;
+  };
+  const blocked = dirs.map(dd => clearance(dd) < 0.55);
+  // 1. jedna strana je pri stene / pri inom stole → sedí sa na druhej
+  if (blocked[0] !== blocked[1]) return blocked[0] ? dirs[1] : dirs[0];
+  // 2. hlboký stôl obsadený z oboch strán → každý sedí pri bližšej hrane
+  const depth = alongX ? t.d : t.w;
+  if (px != null && depth >= 0.7) {
+    const users = f.endpoints.filter(e => (e.kind === 'PC' || e.kind === 'NB') && overlap2(e, t));
+    const offs = users.map(e => alongX ? e.z + e.d / 2 - tcz : e.x + e.w / 2 - tcx);
+    if (offs.some(o => o < -0.05) && offs.some(o => o > 0.05)) {
+      const off = alongX ? pz - tcz : px - tcx;
+      if (Math.abs(off) > 0.02) return off < 0 ? dirs[0] : dirs[1];
+    }
+  }
+  // 3. smerom do stredu miestnosti
+  const rc = r ? (alongX ? r.z + r.d / 2 - tcz : r.x + r.w / 2 - tcx) : 1;
+  return rc >= 0 ? dirs[1] : dirs[0];
 }
+const overlap2 = (a, b) => {
+  const cx = a.x + a.w / 2, cz = a.z + a.d / 2;
+  return cx >= b.x && cx <= b.x + b.w && cz >= b.z && cz <= b.z + b.d;
+};
 const yaw = (fx, fz) => Math.atan2(fx, fz);
 
 function buildDevice(g, f, d, P, S) {
@@ -470,7 +511,7 @@ function buildDevice(g, f, d, P, S) {
   const deskY = 0.74;
   const tables = f.devices.filter(x => x.kind === 'TABLE');
   const table = tables.find(tb => cx >= tb.x && cx <= tb.x + tb.w && cz >= tb.z && cz <= tb.z + tb.d);
-  const face = table ? deskFacing(f, table) : (() => { const wm = wallMount(f, cx, cz); return { x: wm.nx, z: wm.nz }; })();
+  const face = table ? deskFacing(f, table, cx, cz) : (() => { const wm = wallMount(f, cx, cz); return { x: wm.nx, z: wm.nz }; })();
   let obj = null;
   const place = (m, x, y, z, ry = 0) => { m.position.set(x, y, z); m.rotation.y = ry; g.add(m); return m; };
   switch (d.kind) {
@@ -488,12 +529,27 @@ function buildDevice(g, f, d, P, S) {
           }
         });
       } else {
-        const users = f.endpoints.filter(e => (e.kind === 'PC' || e.kind === 'NB') && e.x + e.w / 2 >= d.x && e.x + e.w / 2 <= d.x + d.w && e.z + e.d / 2 >= d.z && e.z + e.d / 2 <= d.z + d.d);
-        const fc = deskFacing(f, d);
+        // jedna stolička na každé PC / notebook na stole, na strane, kde človek sedí
+        const users = f.endpoints.filter(e => (e.kind === 'PC' || e.kind === 'NB') && overlap2(e, d));
         const spots = users.length ? users.map(e => ({ x: e.x + e.w / 2, z: e.z + e.d / 2 })) : [{ x: cx, z: cz }];
+        const sides = new Map();
         spots.forEach(sp => {
-          const px = fc.x ? cx + fc.x * (d.w / 2 + 0.35) : sp.x, pz = fc.z ? cz + fc.z * (d.d / 2 + 0.35) : sp.z;
-          place(MD.chair(), px, 0, pz, yaw(-fc.x, -fc.z) + 0.15);
+          const fc = deskFacing(f, d, sp.x, sp.z);
+          const k = fc.x + ',' + fc.z;
+          if (!sides.has(k)) sides.set(k, { fc, along: [] });
+          sides.get(k).along.push(fc.x ? sp.z : sp.x);
+        });
+        sides.forEach(({ fc, along }) => {
+          // rovnaké miesto = jeden človek; príliš blízko → rozložíme rovnomerne po dĺžke stola
+          along = [...new Set(along.map(a => Math.round(a * 20) / 20))].sort((a, b) => a - b);
+          const L = fc.x ? d.d : d.w, start = fc.x ? d.z : d.x;
+          const n = Math.min(along.length, Math.max(1, Math.floor(L / 0.5 + 0.01)));
+          const tight = along.length !== n || along.some((a, i) => i && a - along[i - 1] < 0.5);
+          if (tight) along = Array.from({ length: n }, (_, i) => start + (i + 0.5) * L / n);
+          along.forEach(a => {
+            const px = fc.x ? cx + fc.x * (d.w / 2 + 0.35) : a, pz = fc.z ? cz + fc.z * (d.d / 2 + 0.35) : a;
+            place(MD.chair(), px, 0, pz, yaw(-fc.x, -fc.z));
+          });
         });
       }
       break;
