@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enterprise Network CAD - 3D Kabeláž & Rack</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/3d.css">
+  <script>
+    try { document.documentElement.dataset.theme = localStorage.getItem('fp-theme') || 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }
+  </script>
+  <script type="importmap">
+    { "imports": { "three": "./lib/three/three.module.min.js", "three/addons/": "./lib/three/addons/" } }
+  </script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Enterprise Network CAD</h1>
+      <div class="page-switcher">
+        <a href="index.html" class="page-tab">1. 2D Pôdorys</a>
+        <span class="page-tab active">2. 3D Kabeláž & Rack</span>
+      </div>
+    </div>
+
+    <div class="header-mid">
+      <div class="nav-group">
+        <span class="tab-label" style="color: var(--accent-orange);">Podlažie:</span>
+        <div class="tabs-container" id="floorTabs"></div>
+      </div>
+      <div class="nav-group">
+        <span class="tab-label" style="color: var(--accent-blue);">Pohľad:</span>
+        <div class="tabs-container" id="viewTabs">
+          <button class="tab-btn active" data-view="orbit" title="Otáčanie myšou okolo podlažia">🧭 Prehľad</button>
+          <button class="tab-btn" data-view="top" title="Pohľad zhora ako v 2D">⬇️ Zhora</button>
+          <button class="tab-btn" data-view="rack" title="Priblíži rack a ukáže jeho obsah">🗄️ Rack</button>
+          <button class="tab-btn" data-view="walk" title="Chodenie po budove: WASD + myš">🚶 Chodiť</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <label class="chk"><input type="checkbox" id="xrayToggle" /> Röntgen</label>
+      <button class="secondary" id="legendBtn">📖 Legenda</button>
+      <input type="file" id="importJsonInput" accept=".json" style="display:none" />
+      <button class="secondary" id="importJsonBtn">📂 Import JSON</button>
+      <button class="secondary" id="exportJsonBtn">💾 Export JSON</button>
+      <button class="secondary" id="exportCsvBtn" title="Tabuľka portov pre Packet Tracer">📋 Porty CSV</button>
+      <button class="secondary theme-toggle" id="themeToggleBtn">🌙 Tmavý režim</button>
+    </div>
+  </header>
+
+  <div class="app3d">
+    <aside class="side-left" id="roomList"></aside>
+
+    <main class="center">
+      <div class="viewport3d" id="viewport3d">
+        <div class="hud" id="hud"></div>
+        <div class="walk-hint" id="walkHint" hidden>
+          <b>Chodenie</b> – klikni do scény · <b>WASD</b> pohyb · <b>myš</b> rozhliadanie · <b>Shift</b> beh · <b>Esc</b> koniec
+        </div>
+        <div class="crosshair" id="crosshair" hidden></div>
+        <div class="cable-legend" id="cableLegend"></div>
+      </div>
+      <section class="bottom" id="bottomPanel">
+        <div class="bottom-head">
+          <div class="bottom-tabs">
+            <button class="tab-btn active" data-tab="cables">Káble</button>
+            <button class="tab-btn" data-tab="bom">Súpis materiálu</button>
+          </div>
+          <span class="bottom-sum" id="bottomSum"></span>
+          <button class="secondary" id="toggleBottomBtn">▾ Skryť</button>
+        </div>
+        <div class="bottom-body" id="bottomBody"></div>
+      </section>
+    </main>
+
+    <aside class="side-right" id="detail"></aside>
+  </div>
+
+  <dialog id="legendDlg">
+    <div class="dlg-head"><b>Legenda skratiek a farieb</b><button id="legendClose">✕</button></div>
+    <div id="legendBody"></div>
+  </dialog>
+
+  <script type="module" src="js/3d/main3d.js"></script>
+</body>
+</html>
