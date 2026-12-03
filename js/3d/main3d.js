@@ -313,6 +313,8 @@ function buildFloor(f, P, S) {
     m.rotation.y = alongX ? 0 : Math.PI / 2;
     m.traverse(o => { o.userData.strip = p; });
     g.add(m);
+    p.dev = p.dev || { id: 'strip-' + (t.id ?? (p.x + '_' + p.z)), name: `Predlžovačka ${p.size}×`, kind: 'STRIP' };
+    registerRot(m, f, p.dev);
   });
 }
 
@@ -353,7 +355,7 @@ function doorSpan(d, axis) {
   const len2d = axis === 'x' ? d.w : d.d;
   const len = dbl ? Math.max(1.6, len2d) : 0.9;
   const mid = axis === 'x' ? d.x + d.w / 2 : d.z + d.d / 2;
-  return [mid - len / 2, mid + len / 2, dbl];
+  return [mid - len / 2, mid + len / 2, dbl, d];
 }
 
 function buildWalls(g, f, P, S) {
@@ -397,19 +399,19 @@ function buildWalls(g, f, P, S) {
     });
     gaps.sort((u, v) => u[0] - v[0]);
     let cur = p.a;
-    gaps.forEach(([ga, gb, dbl]) => {
+    gaps.forEach(([ga, gb, dbl, dd]) => {
       if (gb <= p.a || ga >= p.b) return;
       ga = Math.max(ga, p.a); gb = Math.min(gb, p.b);
       if (ga > cur) box2(p.axis, p.c, cur, ga, 0, H, p);
       box2(p.axis, p.c, ga, gb, DH, H, p);                 // nadpražie
-      buildDoor(g, p.axis, p.c, ga, gb, dbl, DH);
+      buildDoor(g, p.axis, p.c, ga, gb, dbl, DH, f, dd);
       cur = Math.max(cur, gb);
     });
     if (cur < p.b) box2(p.axis, p.c, cur, p.b, 0, H, p);
   });
 }
 
-function buildDoor(g, axis, c, a, b, dbl, DH) {
+function buildDoor(g, axis, c, a, b, dbl, DH, f, dd) {
   const frameM = MD.mats().doorFrame, leafM = MD.mats().woodDark, handleM = MD.mats().metal;
   const F = 0.05, T = 0.12;
   const at = (u, y, w, h, dep, m) => {
@@ -422,11 +424,14 @@ function buildDoor(g, axis, c, a, b, dbl, DH) {
   at(a + F / 2, DH / 2, F, DH, T, frameM);
   at(b - F / 2, DH / 2, F, DH, T, frameM);
   at((a + b) / 2, DH - F / 2, b - a, F, T, frameM);
-  // krídla pootvorené o 70°
+  // krídla pootvorené o 70° – v skupine, aby sa dal zmeniť smer otvárania
+  const lg = new THREE.Group();
+  const mid = (a + b) / 2;
+  if (axis === 'x') lg.position.set(mid, 0, c); else lg.position.set(c, 0, mid);
   const leaves = dbl ? [[a + F, (b - a) / 2 - F, 1], [b - F, (b - a) / 2 - F, -1]] : [[a + F, b - a - 2 * F, 1]];
   leaves.forEach(([hinge, w, dir]) => {
     const pivot = new THREE.Group();
-    if (axis === 'x') pivot.position.set(hinge, 0, c); else pivot.position.set(c, 0, hinge);
+    if (axis === 'x') pivot.position.set(hinge - mid, 0, 0); else pivot.position.set(0, 0, hinge - mid);
     const leaf = new THREE.Mesh(new RoundedBoxGeometry(w, DH - F - 0.01, 0.04, 2, 0.008), leafM);
     leaf.castShadow = true;
     leaf.position.set(dir * w / 2, (DH - F) / 2, 0);
@@ -436,8 +441,13 @@ function buildDoor(g, axis, c, a, b, dbl, DH) {
     // otočenie: pre os x je krídlo pozdĺž X, pre os z ho najprv otočíme do Z
     const base = axis === 'x' ? 0 : -Math.PI / 2;
     pivot.rotation.y = base + dir * (-70 * Math.PI / 180);
-    g.add(pivot);
+    lg.add(pivot);
   });
+  g.add(lg);
+  if (f && dd) {
+    lg.userData.door = axis;
+    registerRot(lg, f, dd);
+  }
 }
 
 function roomAt(f, x, z) {
@@ -577,11 +587,28 @@ function buildDevice(g, f, d, P, S) {
   pv.y = 0;
   dg.children.forEach(m => m.position.sub(pv));
   dg.position.copy(pv);
-  dg.rotation.y = devRot(f, d) * Math.PI / 180;
-  dg.userData.devKey = f.id + ':' + d.id;
-  devGroups.set(dg.userData.devKey, dg);
   g.add(dg);
-  dg.traverse(o => { if (o.isMesh) { o.userData.device = { device: d, floor: f }; o.castShadow = true; o.receiveShadow = true; pickables.push(o); } });
+  registerRot(dg, f, d);
+}
+
+/** Zaregistruje skupinu na ručné otáčanie a spraví ju klikateľnou. */
+function registerRot(grp, f, d, sel = { device: { device: d, floor: f } }) {
+  grp.userData.devKey = f.id + ':' + d.id;
+  if (grp.userData.baseRot === undefined) grp.userData.baseRot = grp.rotation.y;
+  devGroups.set(grp.userData.devKey, grp);
+  applyRot(grp, devRot(f, d));
+  grp.traverse(o => { if (o.isMesh) { Object.assign(o.userData, sel); o.castShadow = true; o.receiveShadow = true; pickables.push(o); } });
+}
+function applyRot(grp, v) {
+  if (grp.userData.door) {
+    // dvere: 4 stavy – smer otvárania (dnu/von) × strana pántov
+    const k = Math.round(v / 90) % 4;
+    grp.rotation.y = k >= 2 ? Math.PI : 0;
+    grp.scale.set(1, 1, 1);
+    if (k % 2) { if (grp.userData.door === 'x') grp.scale.x = -1; else grp.scale.z = -1; }
+    return;
+  }
+  grp.rotation.y = grp.userData.baseRot + v * Math.PI / 180;
 }
 
 // ---------- Ručné otáčanie zariadení (uložené v cabling.rotations, v stupňoch) ----------
@@ -596,19 +623,28 @@ function rotateDevice(f, d, delta) {
   let v = delta === null ? 0 : (((R[k] || 0) + delta) % 360 + 360) % 360;
   if (v) R[k] = v; else delete R[k];
   const dg = devGroups.get(k);
-  if (dg) dg.rotation.y = v * Math.PI / 180;
+  if (dg) applyRot(dg, v);
   const o = $('rotVal');
   if (o) o.textContent = v + '°';
 }
 function selDevice() {
   const s = st.sel;
   if (!s) return null;
-  if (s.type === 'device') return s.ref.device.kind === 'RACK' && !devGroups.has(s.ref.floor.id + ':' + s.ref.device.id) ? null : { d: s.ref.device, f: s.ref.floor };
+  if (s.type === 'device') return { d: s.ref.device, f: s.ref.floor };
+  if (s.type === 'rack' && s.ref.floor.rack) return { d: s.ref.floor.rack, f: s.ref.floor };
   if (s.type === 'cable' && s.ref.device) return { d: s.ref.device, f: s.ref.floor };
   return null;
 }
 function rotCard(f, d) {
   if (!devGroups.has(f.id + ':' + d.id)) return '';
+  if (devGroups.get(f.id + ':' + d.id).userData.door) {
+    const k = Math.round(devRot(f, d) / 90) % 4;
+    return `<div class="card"><h3>🚪 Dvere</h3>
+      <div class="rot-tools"><button class="secondary" data-rot="180" title="otvárať dnu / von">⇅ Smer otvárania</button>
+      <button class="secondary" data-rot="${k % 2 ? -90 : 90}" title="pánty vľavo / vpravo">⇆ Strana pántov</button>
+      <button class="secondary" data-rot="reset" title="pôvodné">↺</button></div>
+      <p class="muted" style="margin-top:6px">Klávesy <b>Q</b> / <b>E</b> prepínajú polohy dverí. Uloží sa pri Exporte.</p></div>`;
+  }
   return `<div class="card"><h3>↻ Otočenie v 3D</h3>
     <div class="rot-tools">
       <button class="secondary" data-rot="-90" title="o 90° doľava (Q)">⟲ 90°</button>
@@ -666,8 +702,8 @@ function buildRack(g, f, P) {
   grp.add(brush);
   grp.position.set(rc.x, 0, rc.z);
   grp.rotation.y = Math.atan2(normal.x, normal.z);
-  grp.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.userData.rack = { floor: f }; pickables.push(o); } });
   g.add(grp);
+  registerRot(grp, f, r, { rack: { floor: f } });
   if (proposed) {
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(W + 0.02, H + 0.02, D + 0.02)), new THREE.LineBasicMaterial({ color: '#f97316' }));
     edges.position.set(0, H / 2 + 0.05, 0);
@@ -677,10 +713,8 @@ function buildRack(g, f, P) {
   f.otherRacks.forEach(o => {
     const m = new THREE.Mesh(new RoundedBoxGeometry(o.w, H, o.d, 2, 0.012), Mt.rackSide);
     m.position.set(o.x + o.w / 2, H / 2 + 0.05, o.z + o.d / 2);
-    m.castShadow = true;
-    m.userData.device = { device: o, floor: f };
     g.add(m);
-    pickables.push(m);
+    registerRot(m, f, o);
   });
 }
 
