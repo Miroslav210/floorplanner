@@ -184,7 +184,7 @@ function clearRoot() {
   root.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose?.(); });
   root = new THREE.Group();
   scene.add(root);
-  pickables.length = 0;
+  pickables.length = 0; devGroups.clear();
   cableObjs.clear();
   roomLabels.length = 0;
   wallBoxes.length = 0;
@@ -513,45 +513,13 @@ function buildDevice(g, f, d, P, S) {
   const table = tables.find(tb => cx >= tb.x && cx <= tb.x + tb.w && cz >= tb.z && cz <= tb.z + tb.d);
   const face = table ? deskFacing(f, table, cx, cz) : (() => { const wm = wallMount(f, cx, cz); return { x: wm.nx, z: wm.nz }; })();
   let obj = null;
-  const place = (m, x, y, z, ry = 0) => { m.position.set(x, y, z); m.rotation.y = ry; g.add(m); return m; };
+  // všetky časti zariadenia idú do jednej skupiny, aby sa dala otáčať (ručné otočenie z JSON)
+  const dg = new THREE.Group();
+  const place = (m, x, y, z, ry = 0) => { m.position.set(x, y, z); m.rotation.y = ry; dg.add(m); return m; };
   switch (d.kind) {
     case 'TABLE': {
-      const meeting = /zasad/i.test(d.name);
       const alongX = d.w >= d.d;
       obj = place(MD.desk(alongX ? d.w : d.d, alongX ? d.d : d.w), cx, 0, cz, alongX ? 0 : Math.PI / 2);
-      if (meeting) {
-        const L = alongX ? d.w : d.d, n = Math.max(1, Math.floor(L / 0.7));
-        [-1, 1].forEach(side => {
-          for (let i = 0; i < n; i++) {
-            const u = -L / 2 + (i + 0.5) * L / n, off = (alongX ? d.d : d.w) / 2 + 0.3;
-            const px = alongX ? cx + u : cx + side * off, pz = alongX ? cz + side * off : cz + u;
-            place(MD.chair(), px, 0, pz, yaw(alongX ? 0 : -side, alongX ? -side : 0));
-          }
-        });
-      } else {
-        // jedna stolička na každé PC / notebook na stole, na strane, kde človek sedí
-        const users = f.endpoints.filter(e => (e.kind === 'PC' || e.kind === 'NB') && overlap2(e, d));
-        const spots = users.length ? users.map(e => ({ x: e.x + e.w / 2, z: e.z + e.d / 2 })) : [{ x: cx, z: cz }];
-        const sides = new Map();
-        spots.forEach(sp => {
-          const fc = deskFacing(f, d, sp.x, sp.z);
-          const k = fc.x + ',' + fc.z;
-          if (!sides.has(k)) sides.set(k, { fc, along: [] });
-          sides.get(k).along.push(fc.x ? sp.z : sp.x);
-        });
-        sides.forEach(({ fc, along }) => {
-          // rovnaké miesto = jeden človek; príliš blízko → rozložíme rovnomerne po dĺžke stola
-          along = [...new Set(along.map(a => Math.round(a * 20) / 20))].sort((a, b) => a - b);
-          const L = fc.x ? d.d : d.w, start = fc.x ? d.z : d.x;
-          const n = Math.min(along.length, Math.max(1, Math.floor(L / 0.5 + 0.01)));
-          const tight = along.length !== n || along.some((a, i) => i && a - along[i - 1] < 0.5);
-          if (tight) along = Array.from({ length: n }, (_, i) => start + (i + 0.5) * L / n);
-          along.forEach(a => {
-            const px = fc.x ? cx + fc.x * (d.w / 2 + 0.35) : a, pz = fc.z ? cz + fc.z * (d.d / 2 + 0.35) : a;
-            place(MD.chair(), px, 0, pz, yaw(-fc.x, -fc.z));
-          });
-        });
-      }
       break;
     }
     case 'PC': {
@@ -603,9 +571,54 @@ function buildDevice(g, f, d, P, S) {
     case 'DOOR': case 'DOOR2': case 'RACK': case 'ROUTER': case 'SWITCH': break;
     default: obj = place(new THREE.Mesh(new RoundedBoxGeometry(d.w, 0.5, d.d, 2, 0.02), MD.mats().offWhite), cx, 0.25, cz);
   }
-  if (obj) {
-    obj.traverse(o => { if (o.isMesh) { o.userData.device = { device: d, floor: f }; o.castShadow = true; o.receiveShadow = true; pickables.push(o); } });
-  }
+  if (!dg.children.length) return;
+  // otočné miesto: stred zariadenia; ak je to jeden model (napr. TV na stene), tak jeho vlastná poloha
+  const pv = dg.children.length === 1 ? dg.children[0].position.clone() : new THREE.Vector3(cx, 0, cz);
+  pv.y = 0;
+  dg.children.forEach(m => m.position.sub(pv));
+  dg.position.copy(pv);
+  dg.rotation.y = devRot(f, d) * Math.PI / 180;
+  dg.userData.devKey = f.id + ':' + d.id;
+  devGroups.set(dg.userData.devKey, dg);
+  g.add(dg);
+  dg.traverse(o => { if (o.isMesh) { o.userData.device = { device: d, floor: f }; o.castShadow = true; o.receiveShadow = true; pickables.push(o); } });
+}
+
+// ---------- Ručné otáčanie zariadení (uložené v cabling.rotations, v stupňoch) ----------
+const devGroups = new Map();
+function devRot(f, d) {
+  const R = st.data && st.data.cabling && st.data.cabling.rotations;
+  return (R && R[f.id + ':' + d.id]) || 0;
+}
+function rotateDevice(f, d, delta) {
+  const R = st.data.cabling.rotations || (st.data.cabling.rotations = {});
+  const k = f.id + ':' + d.id;
+  let v = delta === null ? 0 : (((R[k] || 0) + delta) % 360 + 360) % 360;
+  if (v) R[k] = v; else delete R[k];
+  const dg = devGroups.get(k);
+  if (dg) dg.rotation.y = v * Math.PI / 180;
+  const o = $('rotVal');
+  if (o) o.textContent = v + '°';
+}
+function selDevice() {
+  const s = st.sel;
+  if (!s) return null;
+  if (s.type === 'device') return s.ref.device.kind === 'RACK' && !devGroups.has(s.ref.floor.id + ':' + s.ref.device.id) ? null : { d: s.ref.device, f: s.ref.floor };
+  if (s.type === 'cable' && s.ref.device) return { d: s.ref.device, f: s.ref.floor };
+  return null;
+}
+function rotCard(f, d) {
+  if (!devGroups.has(f.id + ':' + d.id)) return '';
+  return `<div class="card"><h3>↻ Otočenie v 3D</h3>
+    <div class="rot-tools">
+      <button class="secondary" data-rot="-90" title="o 90° doľava (Q)">⟲ 90°</button>
+      <button class="secondary" data-rot="-15" title="o 15° doľava (Shift+Q)">⟲ 15°</button>
+      <b id="rotVal">${devRot(f, d)}°</b>
+      <button class="secondary" data-rot="15" title="o 15° doprava (Shift+E)">15° ⟳</button>
+      <button class="secondary" data-rot="90" title="o 90° doprava (E)">90° ⟳</button>
+      <button class="secondary" data-rot="reset" title="pôvodné natočenie">↺</button>
+    </div>
+    <p class="muted" style="margin-top:6px">Klávesy <b>Q</b> / <b>E</b> otočia vybrané zariadenie o 90°, so Shiftom o 15°. Uloží sa pri Exporte.</p></div>`;
 }
 
 function buildRack(g, f, P) {
@@ -891,6 +904,10 @@ function setView(v) {
 window.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   keys[e.code] = true;
+  if ((e.code === 'KeyQ' || e.code === 'KeyE') && selDevice()) {
+    const x = selDevice();
+    rotateDevice(x.f, x.d, (e.code === 'KeyQ' ? -1 : 1) * (e.shiftKey ? 15 : 90));
+  }
   if (e.code === 'KeyR' && st.view === 'walk') { st.xray = !st.xray; $('xrayToggle').checked = st.xray; applyXray(); }
   if (e.code === 'Escape' && st.view !== 'walk') {
     st.sel = null; applySelectionLook(); renderDetail(); renderBottom();
@@ -1101,6 +1118,8 @@ function renderDetail() {
       <div class="kv"><span>Rozmer</span><span>${r.w.toFixed(1)} × ${r.d.toFixed(1)} m</span><span>Zariadenia</span><span>${eps.length}</span><span>Kábel spolu</span><span>${cs.reduce((a, c) => a + c.length, 0).toFixed(1)} m</span></div>
       <p class="muted" style="margin-top:8px">Dvojklik na miestnosť v 3D = priblíženie. Esc = späť.</p></div>`;
   }
+  const sd = selDevice();
+  if (sd) html += rotCard(sd.f, sd.d);
   // rack – vždy dole v paneli pre aktuálne podlažie, alebo vybraný
   const rf = s && (s.type === 'rack' || s.type === 'switch') ? s.ref.floor : s && s.type === 'cable' ? s.ref.floor : s && s.type === 'device' ? s.ref.floor : (st.floor === 'all' ? st.model.mdf?.floor : st.model.floors[st.floor]);
   if (rf) html += rackCard(rf);
@@ -1113,6 +1132,10 @@ function renderDetail() {
   const swS = $('swSel'), poS = $('portSel');
   if (swS) swS.onchange = () => setOverride(currentCable(), { sw: swS.value, port: null });
   if (poS) poS.onchange = () => setOverride(currentCable(), { sw: currentCable().swId, port: +poS.value });
+  el.querySelectorAll('[data-rot]').forEach(b => b.onclick = () => {
+    const x = selDevice();
+    if (x) rotateDevice(x.f, x.d, b.dataset.rot === 'reset' ? null : +b.dataset.rot);
+  });
   bindRackEditor();
 }
 
