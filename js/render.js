@@ -47,12 +47,81 @@ function themeNumber(name, fallback) {
   return isNaN(v) ? fallback : v;
 }
 
+// Dvere s čítačkou: jeden prvok (dvere) + malá ikonka čítačky na vonkajšej strane
+function isReaderDoor(d) {
+  const text = `${d.name || ''} ${d.model || ''}`.toLowerCase();
+  return d.model === 'Door-BCU' || (/dvere|door/.test(text) && /[cč][ií]ta[cč]k|bcu/.test(text));
+}
+
+function isGlassWall(d) {
+  return d.category === 'glass' || /sklen|z[aá]bradl/i.test(d.name || '');
+}
+
+// Strana, kde je čítačka (vonkajšia strana dverí): top / bottom / left / right
+function readerSideOf(d) {
+  if (d.readerSide) return d.readerSide;
+  return (d.w || 40) >= (d.h || 40) ? 'bottom' : 'right';
+}
+
+function createReaderBadge(d) {
+  const side = readerSideOf(d);
+  const badge = document.createElement('div');
+  badge.className = `door-reader-badge side-${side}`;
+  badge.title = 'Čítačka kariet (BCU) – vonkajšia strana';
+  badge.innerHTML = (typeof getDeviceIconSvg === 'function' && getDeviceIconSvg({ name: 'BCU čítačka' }, 11)) || '🎴';
+  return badge;
+}
+
 function renderAll() {
   renderTabs();
   renderCanvasElements();
   renderWallCanvas();
   renderBom();
   updateFooterAndSize();
+}
+
+// Panel „Vybraný prvok“ v ľavom paneli: premenovanie vybraného prvku / miestnosti
+function findSelectedItem() {
+  const floor = getActiveFloor();
+  if (!floor || appState.selectedIds.length !== 1) return null;
+  const id = appState.selectedIds[0];
+  const d = (floor.devices || []).find(x => x.id === id);
+  if (d) return { item: d, type: 'device' };
+  const r = (floor.rooms || []).find(x => x.id === id);
+  if (r) return { item: r, type: 'room' };
+  return null;
+}
+
+function renderSelectionPanel() {
+  const empty = document.getElementById('selEmpty');
+  const editor = document.getElementById('selEditor');
+  const input = document.getElementById('selNameInput');
+  const info = document.getElementById('selInfo');
+  const flipBtn = document.getElementById('flipReaderBtn');
+  if (!empty || !editor || !input) return;
+
+  const sel = findSelectedItem();
+  if (!sel) {
+    editor.style.display = 'none';
+    empty.style.display = '';
+    empty.innerText = appState.selectedIds.length > 1
+      ? `Vybraných ${appState.selectedIds.length} prvkov. Na premenovanie vyber jeden.`
+      : 'Klikni na prvok alebo miestnosť. Dvojklik = premenovať.';
+    return;
+  }
+  empty.style.display = 'none';
+  editor.style.display = 'flex';
+  if (document.activeElement !== input || input.dataset.id !== String(sel.item.id)) {
+    input.value = sel.item.name || '';
+  }
+  input.dataset.id = String(sel.item.id);
+  const it = sel.item;
+  if (info) {
+    info.innerText = sel.type === 'room'
+      ? `Miestnosť · ${(it.w / 100).toFixed(2)} × ${(it.h / 100).toFixed(2)} m`
+      : `Prvok · ${((it.w || 40) / 100).toFixed(2)} × ${((it.h || 40) / 100).toFixed(2)} m · ${(it.x / 100).toFixed(1)} m, ${(it.y / 100).toFixed(1)} m`;
+  }
+  if (flipBtn) flipBtn.style.display = sel.type === 'device' && isReaderDoor(it) ? '' : 'none';
 }
 
 function renderTabs() {
@@ -210,9 +279,13 @@ function renderCanvasElements() {
     const inner = document.createElement('div');
     inner.className = 'device-inner';
 
+    const glass = isGlassWall(d);
+    if (glass) devEl.classList.add('cat-glass');
     const iconSize = Math.max(10, Math.min(24, Math.round(Math.min(dw, dh) * 0.7)));
-    const svg = typeof getDeviceIconSvg === 'function' ? getDeviceIconSvg(d, iconSize) : null;
-    if (svg) {
+    const svg = glass ? null : (typeof getDeviceIconSvg === 'function' ? getDeviceIconSvg(d, iconSize) : null);
+    if (glass) {
+      // sklenená stena: bez ikony, len tenký priesvitný pás
+    } else if (svg) {
       inner.innerHTML = svg;
     } else {
       const icon = document.createElement('span');
@@ -222,6 +295,7 @@ function renderCanvasElements() {
     }
 
     devEl.appendChild(inner);
+    if (isReaderDoor(d)) devEl.appendChild(createReaderBadge(d));
 
     const devResize = document.createElement('div');
     devResize.className = 'device-resize-handle';
@@ -305,4 +379,5 @@ function updateFooterAndSize() {
   if (dCount && floor) dCount.innerText = `Bloky: ${floor.devices ? floor.devices.length : 0}`;
   if (sCount) sCount.innerText = `Vybrané: ${appState.selectedIds.length}`;
   if (sizeDisplay) sizeDisplay.innerText = `Plocha: ${appState.canvasWidthMeter}m × ${appState.canvasHeightMeter}m`;
-}
+  renderSelectionPanel();
+}

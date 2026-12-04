@@ -49,7 +49,77 @@ document.addEventListener('DOMContentLoaded', () => {
   setupCanvasEvents();
   setupSidebarEvents();
   setupKeyboardShortcuts();
+  setupRenameEvents();
 });
+
+// Premenovanie: dvojklik na prvok/miestnosť alebo pole „Názov“ v ľavom paneli
+function setupRenameEvents() {
+  const input = document.getElementById('selNameInput');
+  const canvas = document.getElementById('canvas');
+  const sidebar = document.getElementById('mainSidebar');
+
+  if (input) {
+    input.addEventListener('input', () => {
+      const sel = findSelectedItem();
+      if (!sel || String(sel.item.id) !== input.dataset.id) return;
+      sel.item.name = input.value;
+      renderCanvasElements();
+      renderBom();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === 'Escape') {
+        const sel = findSelectedItem();
+        if (sel && !sel.item.name.trim()) sel.item.name = sel.type === 'room' ? 'Miestnosť' : 'Blok';
+        input.blur();
+        renderAll();
+      }
+    });
+    input.addEventListener('blur', () => {
+      const sel = findSelectedItem();
+      if (sel && !String(sel.item.name || '').trim()) {
+        sel.item.name = sel.type === 'room' ? 'Miestnosť' : 'Blok';
+        renderAll();
+      }
+    });
+  }
+
+  if (canvas) {
+    // Prvky sa pri každom kliknutí prekreslia, takže natívny „dblclick“ sa nespustí.
+    // Dvojklik preto rozpoznávame sami: dve kliknutia na ten istý prvok do 400 ms.
+    let lastClickId = null;
+    let lastClickTime = 0;
+    canvas.addEventListener('mousedown', (e) => {
+      if (appState.isDrawingWalls || e.shiftKey) return;
+      if (e.target.closest('.room-resize-handle, .device-resize-handle')) return;
+      const target = e.target.closest('.device-element, .room-element:not(.ghost-element)');
+      const id = target ? parseInt(target.dataset.id, 10) : null;
+      const now = Date.now();
+      const isDouble = id !== null && id === lastClickId && now - lastClickTime < 400;
+      lastClickId = id;
+      lastClickTime = now;
+      if (!isDouble) return;
+      lastClickId = null;
+      setTimeout(() => {
+        appState.selectedIds = [id];
+        if (sidebar) sidebar.classList.remove('collapsed');
+        renderCanvasElements();
+        updateFooterAndSize();
+        if (input) { input.focus(); input.select(); }
+      }, 0);
+    }, true);
+  }
+
+  const flipBtn = document.getElementById('flipReaderBtn');
+  if (flipBtn) {
+    flipBtn.onclick = () => {
+      const sel = findSelectedItem();
+      if (!sel || !isReaderDoor(sel.item)) return;
+      const opposite = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+      sel.item.readerSide = opposite[readerSideOf(sel.item)];
+      renderCanvasElements();
+    };
+  }
+}
 
 function applyCanvasDimensions(widthM, heightM) {
   const wPx = Math.round(widthM * 100);
@@ -640,6 +710,11 @@ function rotateSelected() {
       dev.x = Math.max(0, Math.round((centerX - dev.w / 2) / DEVICE_SNAP) * DEVICE_SNAP);
       dev.y = Math.max(0, Math.round((centerY - dev.h / 2) / DEVICE_SNAP) * DEVICE_SNAP);
       dev.rotation = ((dev.rotation || 0) + 90) % 360;
+      if (isReaderDoor(dev)) {
+        // otočenie o 90° v smere hodín: čítačka ide s dverami
+        const next = { top: 'right', right: 'bottom', bottom: 'left', left: 'top' };
+        dev.readerSide = next[readerSideOf(dev)];
+      }
     }
   });
   renderCanvasElements();
@@ -685,4 +760,4 @@ function setupKeyboardShortcuts() {
       duplicateSelected();
     }
   });
-}
+}

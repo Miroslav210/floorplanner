@@ -26,11 +26,17 @@ const DEVICE_ICON_PATHS = {
   ac: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7"/><path d="M9.5 3.5L12 6l2.5-2.5M9.5 20.5L12 18l2.5 2.5"/>',
   cabinet: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M12 3v18"/><path d="M10 11v2M14 11v2"/>',
   exit: '<path d="M14 3H5v18h9"/><path d="M10 12h11m-3.5-3.5L21 12l-3.5 3.5"/>',
+  riser: '<rect x="6" y="3" width="12" height="18" rx="1"/><path d="M12 17V7m-3.5 3.5L12 7l3.5 3.5"/>',
+  ups: '<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M13 6.5l-3 5h4l-3 5"/>',
+  glass: '<path d="M3 12h18"/><path d="M6 9l3 6M11 9l3 6M16 9l3 6" opacity=".55"/>',
   column: '<rect x="5" y="5" width="14" height="14"/><path d="M5 5l14 14M19 5L5 19"/>'
 };
 
 // Poradie je dôležité: špecifickejšie pravidlá ako prvé
 const DEVICE_ICON_RULES = [
+  [/sklen|z[aá]bradl|glass/, 'glass'],
+  [/st[uú]pa[cč]k|riser/, 'riser'],
+  [/\bups\b|rozv[aá]dza/, 'ups'],
   [/zasad|velkystol|konferen/, 'meetingTable'],
   [/dvoj\s*dvere|double/, 'doubleDoor'],
   [/n[uú]dzov|exit|v[yý]chod/, 'exit'],

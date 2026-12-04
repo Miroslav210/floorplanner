@@ -98,6 +98,19 @@
         </div>
       </div>
 
+      <div class="section-box" id="selectionPanel">
+        <div class="section-title">✏️ Vybraný prvok</div>
+        <div class="input-group">
+          <div id="selEmpty" class="sel-hint">Klikni na prvok alebo miestnosť. Dvojklik = premenovať.</div>
+          <div id="selEditor" style="display:none; flex-direction: column; gap: 5px;">
+            <label class="sel-label" for="selNameInput">Názov</label>
+            <input type="text" id="selNameInput" placeholder="Názov prvku" />
+            <div id="selInfo" class="sel-hint"></div>
+            <button class="secondary" id="flipReaderBtn" style="display:none;">🎴 Čítačka na druhú stranu</button>
+          </div>
+        </div>
+      </div>
+
       <div class="section-box">
         <div class="section-title">🏠 Miestnosti (krok 50 cm)</div>
         <div class="input-group">
@@ -122,20 +135,38 @@
               <option value="📶|Wi-Fi AP|AP-2702i|30|30|endpoint">📶 Wi-Fi AP LAP-2702i (30×30 cm)</option>
             </optgroup>
 
+            <optgroup label="Sieť & Serverovňa">
+              <option value="🖥️|Rack|Rack-42U|60|100|network">🖥️ Rack 42U (60×100 cm)</option>
+              <option value="🌐|Router|Router-PT|40|30|network">🌐 Router (40×30 cm)</option>
+              <option value="🔀|Switch|Switch-PT|40|20|network">🔀 Switch (40×20 cm)</option>
+              <option value="⬆️|Stúpačka|Riser|30|40|network">⬆️ Stúpačka / kábl. šachta (30×40 cm)</option>
+              <option value="🔋|UPS / rozvádzač|UPS|80|200|network">🔋 UPS / rozvádzač (80×200 cm)</option>
+              <option value="❄️|Klimatizácia|AC|20|100|network">❄️ Klimatizácia (20×100 cm)</option>
+            </optgroup>
+
             <optgroup label="Prístup & Bezpečnosť">
+              <option value="🚪|Dvere s čítačkou (BCU)|Door-BCU|90|20|security">🚪 Dvere s čítačkou BCU (90×20 cm)</option>
               <option value="🎴|BCU Čítačka|BCU-MCU|30|30|security">🎴 BCU Čítačka (30×30 cm)</option>
               <option value="🎥|IP Kamera|IP-Cam|40|40|security">🎥 IP Kamera (40×40 cm)</option>
-              <option value="🚪|Dvere|Door|90|20|arch">🚪 Dvere (90×20 cm)</option>
               <option value="🚧|Turniket|Turniket|120|60|security">🚧 Turniket (120×60 cm)</option>
+              <option value="🧊|Sklenená stena / zábradlie|Glass|100|10|glass">🧊 Sklenená stena / zábradlie (100×10 cm)</option>
               <option value="💁|Recepcia|Recepcia|200|90|furniture">💁 Recepcia (200×90 cm)</option>
             </optgroup>
 
-            <optgroup label="Nábytok & Konštrukcia">
+            <optgroup label="Dvere & Konštrukcia">
+              <option value="🚪|Dvere|Door|90|20|arch">🚪 Dvere (90×20 cm)</option>
+              <option value="🚪🚪|Dvoj Dvere|Door2|180|20|arch">🚪 Dvojdvere (180×20 cm)</option>
+              <option value="🏃|Núdzový Východ|Exit|100|20|arch">🏃 Núdzový východ (100×20 cm)</option>
+              <option value="🏛️|Stĺp|Stlp|40|40|arch">🏛️ Stĺp / Nosník (40×40 cm)</option>
+              <option value="🪜|Schodisko|Schody|240|120|arch">🪜 Schodisko (240×120 cm)</option>
+            </optgroup>
+
+            <optgroup label="Nábytok & Vybavenie">
               <option value="🪑|Pracovný stôl|Stol|140|70|furniture">🪑 Pracovný stôl (140×70 cm)</option>
               <option value="🪑|Zasadací stôl|VelkyStol|240|110|furniture">🪑 Zasadací stôl (240×110 cm)</option>
               <option value="📺|TV / Projektor|TV|120|20|furniture">📺 TV / Projektor (120×20 cm)</option>
-              <option value="🏛️|Stĺp|Stlp|40|40|arch">🏛️ Stĺp / Nosník (40×40 cm)</option>
-              <option value="🪜|Schodisko|Schody|240|120|arch">🪜 Schodisko (240×120 cm)</option>
+              <option value="🗄️|Skrina|Skrina|100|60|furniture">🗄️ Skriňa (100×60 cm)</option>
+              <option value="🚽|WC|WC|80|90|furniture">🚽 WC kabínka (80×90 cm)</option>
             </optgroup>
           </select>
 
@@ -174,4 +205,4 @@
   <script src="js/render.js"></script>
   <script src="js/main.js"></script>
 </body>
-</html>
+</html>
