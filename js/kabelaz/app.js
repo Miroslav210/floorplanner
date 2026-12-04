@@ -1,8 +1,8 @@
 /**
  * Enterprise Network CAD – podstránka Kabeláž (2D)
- * Vyblednutý pôdorys + trasy káblov, pohľad na rack, tabuľka portov pre Packet Tracer.
+ * Vyblednutý pôdorys + trasy káblov, pohľad na rack, tabuľka portov (kto kam ide).
  */
-import { buildModel, DEFAULTS, TYPES, GROUPS, SW_COLORS, VLANS } from './model.js';
+import { buildModel, DEFAULTS, TYPES, GROUPS, SW_COLORS } from './model.js';
 
 const $ = id => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
@@ -324,29 +324,6 @@ function pathText(c) {
   return parts;
 }
 
-function switchConfig(sw) {
-  const ports = Object.entries(sw.portMap).map(([p, d]) => ({ p: +p, d, vlan: TYPES[d.kind].vlan, voice: d.kind === 'VOIP' }));
-  const ranges = [];
-  ports.sort((a, b) => a.p - b.p).forEach(x => {
-    const last = ranges[ranges.length - 1];
-    if (last && last.vlan === x.vlan && last.voice === x.voice && last.to === x.p - 1) last.to = x.p;
-    else ranges.push({ from: x.p, to: x.p, vlan: x.vlan, voice: x.voice });
-  });
-  const used = [...new Set(ports.map(x => x.vlan))].sort((a, b) => a - b);
-  const r = x => x.from === x.to ? `fa0/${x.from}` : `fa0/${x.from}-${x.to}`;
-  let s = `enable\nconf t\nhostname ${sw.label}\n`;
-  VLANS.filter(([id]) => used.includes(id) || (id === 10 && used.includes(20))).forEach(([id, name]) => { s += `vlan ${id}\n name ${name}\n`; });
-  ranges.forEach(x => {
-    s += `interface range ${r(x)}\n switchport mode access\n`;
-    if (x.voice) s += ` switchport access vlan 10\n switchport voice vlan 20\n`;
-    else s += ` switchport access vlan ${x.vlan}\n`;
-  });
-  const maxUsed = Math.max(0, ...ports.map(x => x.p));
-  if (maxUsed < sw.ports) s += `interface range fa0/${maxUsed + 1}-${sw.ports}\n shutdown\n`;
-  s += `interface gi0/1\n switchport mode trunk\n description uplink\nend\nwr`;
-  return s;
-}
-
 function renderDetail() {
   const box = $('detail');
   const c = st.sel;
@@ -362,10 +339,11 @@ function renderDetail() {
         <span>Obsadené porty</span><b>${used} / ${sw.ports} (rezerva ${sw.ports - used})</b>
         <span>Uplink</span><b>${link ? `Gi0/1 → ${esc(link.b)} ${esc(link.bp)}` : '—'}</b>
       </div>
-      <div class="side-title" style="margin-top:8px">Konfigurácia pre Packet Tracer</div>
-      <pre class="cfg" id="cfgText">${esc(switchConfig(sw))}</pre>
-      <button class="secondary" id="copyCfg">📋 Kopírovať</button>`;
-    $('copyCfg').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(switchConfig(sw)); $('copyCfg').textContent = '✓ Skopírované'; };
+      <div class="side-title" style="margin-top:8px">Čo je zapojené na portoch</div>
+      <table class="portlist">${Array.from({ length: sw.ports }, (_, k) => k + 1).map(p => { const d = sw.portMap[p]; return `<tr${d ? ` data-id="${esc(d.cable.id)}"` : ' class="free"'}><td>Fa0/${p}</td><td>${d ? `<i class="sw" style="background:${cableColor(d.cable)}"></i>${esc(d.cable.label)}` : 'voľný'}</td><td>${d ? esc(d.cable.room) : ''}</td></tr>`; }).join('')}
+        <tr class="up"><td>Gi0/1</td><td colspan="2">${link ? `uplink → ${esc(link.b)} ${esc(link.bp)}` : '—'}</td></tr>
+        <tr class="free"><td>Gi0/2</td><td colspan="2">voľný</td></tr></table>`;
+    box.querySelectorAll('.portlist tr[data-id]').forEach(tr => tr.onclick = () => select(st.model.cables.find(c => c.id === tr.dataset.id)));
     return;
   }
   if (!c) {
@@ -377,9 +355,7 @@ function renderDetail() {
       <div class="d-grid">
         <span>Rack</span><b>${esc(f.rack ? f.rack.name : '—')}</b>
         <span>Switche</span><b>${sws.map(s => `<a href="#" data-sw="${esc(s.label)}">${esc(s.label)}</a> (${Object.keys(s.portMap).length}/${s.ports})`).join('<br>') || '—'}</b>
-      </div>
-      <div class="side-title" style="margin-top:8px">VLAN</div>
-      <div class="vlans">${VLANS.map(([id, n, d]) => `<span><b>${id}</b> ${n} <i>${d}</i></span>`).join('')}</div>`;
+      </div>`;
     box.querySelectorAll('[data-sw]').forEach(a => a.onclick = e => { e.preventDefault(); st.selSw = sws.find(s => s.label === a.dataset.sw); st.sel = null; st.rack = f.rack; renderAll(); });
     return;
   }
@@ -395,7 +371,7 @@ function renderDetail() {
       <span>Patch panel</span><b>${esc(c.pp)} port ${esc(c.ppPort)}</b>
       <span>Switch</span><b class="big">${esc(c.sw ? c.sw.label : '—')} · ${esc(c.swPort)}</b>
       <span>Rack</span><b>${esc(c.rack.name)}</b>
-      <span>VLAN</span><b>${c.type === 'VOIP' ? 'voice 20 (data 10)' : c.vlan}${c.poe ? ' · PoE' : ''}</b>
+      <span>Napájanie</span><b>${c.poe ? 'PoE zo switcha' : 'zo zásuvky 230 V'}</b>
       <span>Typ kábla</span><b>Cat6 U/UTP</b>
     </div>
     <div class="len ${c.ok ? '' : 'bad'}">
@@ -405,7 +381,7 @@ function renderDetail() {
     </div>
     <div class="side-title" style="margin-top:8px">Trasa</div>
     <ol class="route">${pathText(c).map(p => `<li>${esc(p)}</li>`).join('')}</ol>
-    <div class="side-title" style="margin-top:8px">Packet Tracer</div>
+    <div class="side-title" style="margin-top:8px">Zapojenie (pomôcka pre Packet Tracer)</div>
     <div class="pt">${esc(c.label)} <code>${c.type === 'AP' ? 'Port 0' : 'FastEthernet0'}</code> ↔ ${esc(c.sw ? c.sw.label : '')} <code>${esc(c.swPort)}</code><br><span class="muted small">kábel: Copper Straight-Through${t.poe ? ' · switch 3560-24PS dá PoE' : ''}</span></div>`;
 }
 
@@ -473,9 +449,9 @@ function renderTable() {
   if (st.tab === 'ports') {
     const b = curB(), f = curF();
     const rows = st.model.cables.filter(c => c.building === b && (st.allFloors || c.floor === f))
-      .map(c => ({ c, cells: [c.floor.name, c.label, c.device.name, c.room, c.outlet.id, `${c.pp}:${c.ppPort}`, c.sw ? c.sw.label : '—', c.swPort, c.type === 'VOIP' ? '10 + voice 20' : String(c.vlan), c.poe ? 'áno' : '', fmt(c.length) + ' m', c.ok ? '✓' : '✗ > ' + st.model.settings.maxLink + ' m'] }))
+      .map(c => ({ c, cells: [c.floor.name, c.label, c.device.name, c.room, c.outlet.id, `${c.pp}:${c.ppPort}`, c.sw ? c.sw.label : '—', c.swPort, c.poe ? 'áno' : '', fmt(c.length) + ' m', c.ok ? '✓' : '✗ > ' + st.model.settings.maxLink + ' m'] }))
       .filter(r => match(r.cells));
-    box.innerHTML = `<table><thead><tr><th>Podlažie</th><th>Označenie</th><th>Zariadenie</th><th>Miestnosť</th><th>Zásuvka</th><th>Patch panel</th><th>Switch</th><th>Port</th><th>VLAN</th><th>PoE</th><th>Dĺžka</th><th>90 m</th></tr></thead><tbody>${
+    box.innerHTML = `<table><thead><tr><th>Podlažie</th><th>Označenie</th><th>Zariadenie</th><th>Miestnosť</th><th>Zásuvka</th><th>Patch panel</th><th>Switch</th><th>Port</th><th>PoE</th><th>Dĺžka</th><th>90 m</th></tr></thead><tbody>${
       rows.map(r => `<tr data-id="${esc(r.c.id)}" class="${st.sel === r.c ? 'sel' : ''} ${r.c.ok ? '' : 'bad'}">${r.cells.map((v, i) => i === 1 ? `<td><i class="sw" style="background:${cableColor(r.c)}"></i>${esc(v)}</td>` : `<td>${esc(v)}</td>`).join('')}</tr>`).join('')
     }</tbody></table>`;
     box.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => select(st.model.cables.find(c => c.id === tr.dataset.id), false));
@@ -489,8 +465,8 @@ function renderTable() {
 
 function exportCsv() {
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
-  const lines = [['Budova', 'Podlažie', 'Označenie', 'Zariadenie', 'Miestnosť', 'Zásuvka', 'Patch panel', 'PP port', 'Switch', 'Port', 'VLAN', 'PoE', 'Dĺžka (m)', 'Rack'].map(q).join(';')];
-  st.model.cables.forEach(c => lines.push([c.building.name, c.floor.name, c.label, c.device.name, c.room, c.outlet.id, c.pp, c.ppPort, c.sw ? c.sw.label : '', c.swPort, c.type === 'VOIP' ? '10 + voice 20' : c.vlan, c.poe ? 'áno' : '', fmt(c.length), c.rack.name].map(q).join(';')));
+  const lines = [['Budova', 'Podlažie', 'Označenie', 'Zariadenie', 'Miestnosť', 'Zásuvka', 'Patch panel', 'PP port', 'Switch', 'Port', 'PoE', 'Dĺžka (m)', 'Rack'].map(q).join(';')];
+  st.model.cables.forEach(c => lines.push([c.building.name, c.floor.name, c.label, c.device.name, c.room, c.outlet.id, c.pp, c.ppPort, c.sw ? c.sw.label : '', c.swPort, c.poe ? 'áno' : '', fmt(c.length), c.rack.name].map(q).join(';')));
   lines.push('');
   lines.push(['Zariadenie A', 'Port A', 'Zariadenie B', 'Port B', 'Kábel', 'Poznámka'].map(q).join(';'));
   st.model.links.forEach(l => lines.push([l.a, l.ap, l.b, l.bp, l.medium, l.note || ''].map(q).join(';')));

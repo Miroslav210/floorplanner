@@ -173,3 +173,12 @@ i.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margi
 .set-row { display: grid; grid-template-columns: 1fr 80px 24px; gap: 8px; align-items: center; font-size: 12px; margin: 6px 0; color: var(--text-main); }
 .set-row i { color: var(--text-muted); font-style: normal; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+.portlist { width: 100%; border-collapse: collapse; font-size: 11px; }
+.portlist td { padding: 2px 4px; border-bottom: 1px solid var(--border-subtle); white-space: nowrap; }
+.portlist td:first-child { font-family: ui-monospace, Consolas, monospace; color: var(--text-secondary); width: 52px; }
+.portlist tr[data-id] { cursor: pointer; }
+.portlist tr[data-id]:hover td { background: var(--hover-bg); }
+.portlist tr.free td { color: var(--text-muted); }
+.portlist tr.up td { color: #a16207; font-weight: 600; }
+.rack-svg .k-nvr .rk-body { fill: #7c2d12; }

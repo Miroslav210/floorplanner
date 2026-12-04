@@ -19,7 +19,7 @@ export const DEFAULTS = {
   slackOutlet: 0.5,   // rezerva pri zásuvke
   slackRack: 3.0,     // servisná slučka v racku
   maxLink: 90,        // limit Cat6 (permanent link)
-  buildingGap: 40,    // vzdialenosť budov A – B po trase optiky (m)
+  buildingGap: 60,    // vzdialenosť budov A – B po trase optiky (m)
   portsPerSwitch: 24,
   reservePorts: 2,    // voľné porty na switchi ako rezerva
   pcViaPhone: false   // PC zapojené cez IP telefón (1 kábel na stôl)
@@ -178,6 +178,8 @@ export function buildModel(data, settings = {}) {
         items.push({ kind: 'fw', label: `FW-${b.code}`, model: 'Cisco ASA 5506-X', ports: ['Gi1/1', 'Gi1/2', 'Gi1/3', 'Gi1/4', 'Gi1/5', 'Gi1/6', 'Gi1/7', 'Gi1/8'] });
         items.push({ kind: 'mgr', label: 'Organizér' });
         items.push({ kind: 'core', label: `CORE-${b.code}`, model: 'Cisco 3650-24PS', ports: 24 });
+        items.push({ kind: 'mgr', label: 'Organizér' });
+        items.push({ kind: 'nvr', label: `NVR-${b.code}`, model: 'NVR – záznamník kamier (obe budovy)' });
       } else if (rk.role === 'DIST') {
         items.push({ kind: 'odf', label: `ODF-${b.code}`, model: 'Optický panel LC (2 vlákna z A)' });
         items.push({ kind: 'mgr', label: 'Organizér' });
@@ -263,6 +265,8 @@ export function buildModel(data, settings = {}) {
       links.push({ a: rtr.label, ap: 'Gi0/0/1', b: fw.label, bp: 'Gi1/1 (outside)', medium: 'patch Cat6 0,5 m', building: b });
       links.push({ a: fw.label, ap: 'Gi1/2 (inside)', b: core.label, bp: `Gi1/0/${next++}`, medium: 'patch Cat6 0,5 m', building: b });
     }
+    const nvr = b.racks.flatMap(r => r.items).find(it => it.kind === 'nvr');
+    if (nvr) links.push({ a: nvr.label, ap: 'Gi0', b: core.label, bp: `Gi1/0/${next++}`, medium: 'patch Cat6 0,5 m', building: b, note: 'záznam kamier' });
     b.racks.filter(r => r.role === 'ACCESS').forEach(r => r.items.filter(it => it.kind === 'sw').forEach(sw => {
       const same = r === coreRack;
       links.push({ a: sw.label, ap: 'Gi0/1', b: core.label, bp: `Gi1/0/${next++}`, medium: same ? 'patch Cat6 0,5 m' : 'patch Cat6 2 m (vedľajší rack)', building: b, note: 'uplink (trunk)' });
