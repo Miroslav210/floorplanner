@@ -85,6 +85,87 @@ function overlap(a, b) {
 }
 
 /** Nájde vodorovnú líniu (chodbu), cez ktorú prechádza najmenej miestností – tam pôjde hlavný žľab. */
+// ---------- Schodisko (otvorené rameno medzi podlažiami) ----------
+/**
+ * Rameno schodiska podľa prvku „Schodisko“ v 2D. Dĺžka = dlhšia strana prvku, šírka aspoň 0,85 m
+ * (od steny smerom do chodby). Stúpa od ľavého/horného konca (otočenie 180° v 2D = opačne).
+ * allRooms = miestnosti všetkých podlaží (schodiská sú nad sebou, poloha ramena je všade rovnaká).
+ */
+export function stairFrame(allRooms, d, H, S) {
+  const alongX = d.w >= d.d;
+  const L = alongX ? d.w : d.d, Wd = alongX ? d.d : d.w;
+  const lo = alongX ? d.z : d.x, a0 = alongX ? d.x : d.z;
+  const wallAt = (rooms, c) => rooms.some(r => alongX
+    ? (Math.abs(r.z - c) < 0.08 || Math.abs(r.z + r.d - c) < 0.08) && r.x < d.x + d.w - 0.1 && r.x + r.w > d.x + 0.1
+    : (Math.abs(r.x - c) < 0.08 || Math.abs(r.x + r.w - c) < 0.08) && r.z < d.z + d.d - 0.1 && r.z + r.d > d.z + 0.1);
+  const W = Math.max(Wd, 0.85);
+  const wLo = wallAt(allRooms, lo), wHi = !wLo && wallAt(allRooms, lo + Wd);
+  const v0 = wLo ? lo + 0.06 : wHi ? lo + Wd - 0.06 - W : lo + Wd / 2 - W / 2;
+  const rot = (((d.src && d.src.rotation) || 0) % 360 + 360) % 360;
+  const dir = rot >= 180 ? -1 : 1;
+  const n = Math.max(12, Math.round(H / 0.18));
+  const rise = H / n;
+  // otvor v strope: od miesta, kde by hlava (2,1 m) narazila do stropnej dosky
+  const Uh = Math.min(L - 0.5, Math.max(0.3, (H - S.slab - 2.1 - rise) * L / (H - rise)));
+  /** strany ramena bez steny na danom podlaží (0 = v=0, 1 = v=W) → tam treba zábradlie */
+  const openOn = rooms => [0, 1].filter(sd => !wallAt(rooms, sd ? v0 + W + 0.06 : v0 - 0.06));
+  let rotY = 0, px = a0, pz = v0, flip = false;
+  if (alongX && dir < 0) { rotY = Math.PI; px = a0 + L; pz = v0 + W; flip = true; }
+  if (!alongX && dir > 0) { rotY = -Math.PI / 2; px = v0 + W; pz = a0; flip = true; }
+  if (!alongX && dir < 0) { rotY = Math.PI / 2; px = v0; pz = a0 + L; }
+  return { d, alongX, L, W, a0, v0, dir, H, n, rise, Uh, openOn, rotY, px, pz, flip };
+}
+/** obdĺžnik v pôdoryse pre časť ramena u∈[u0,u1], v∈[v0,v1] */
+export function frameRect(sf, u0, u1, v0 = 0, v1 = sf.W) {
+  const p0 = sf.dir > 0 ? sf.a0 + u0 : sf.a0 + sf.L - u1, p1 = sf.dir > 0 ? sf.a0 + u1 : sf.a0 + sf.L - u0;
+  const q0 = sf.v0 + v0, q1 = sf.v0 + v1;
+  return sf.alongX ? { x0: p0, x1: p1, z0: q0, z1: q1 } : { x0: q0, x1: q1, z0: p0, z1: p1 };
+}
+export function toUV(sf, x, z) {
+  const p = sf.alongX ? x : z, q = sf.alongX ? z : x;
+  return { u: sf.dir > 0 ? p - sf.a0 : sf.a0 + sf.L - p, v: q - sf.v0 };
+}
+/** Otvor v podlahe nad ramenom: na otvorenej strane o kúsok širší, aby zábradlie ramena nešlo cez dosku. */
+export function holeRect(sf, open) {
+  return frameRect(sf, sf.Uh, sf.L, open.includes(0) ? -0.045 : -0.02, sf.W + (open.includes(1) ? 0.045 : 0.02));
+}
+
+/**
+ * Káble nesmú visieť v otvore schodiska: úsek, ktorý ho pretína, obíde otvor (o 15 cm).
+ * Pri strope platia otvory v podhľade, pri podlahe otvory v podlahe.
+ */
+function avoidHoles(pts, f, S) {
+  const rectsFor = y => (y >= S.suspH - 0.1 ? f.ceilHoles : y <= 0.35 ? f.floorHoles : []);
+  const m = 0.15, eq = (a, b) => Math.abs(a - b) < 1e-6;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    let seg = [b];
+    const inside = (p, R) => p.x > R.x0 && p.x < R.x1 && p.z > R.z0 && p.z < R.z1;
+    if (eq(a.y, b.y)) for (const R of rectsFor(a.y)) {
+      if (inside(a, R) || inside(b, R)) continue;
+      const y = a.y;
+      // úsek pozdĺž Z cez otvor → bokom okolo (najbližšia strana), 15 cm od hrany
+      if (eq(a.x, b.x) && a.x > R.x0 - m && a.x < R.x1 + m && Math.min(a.z, b.z) < R.z1 && Math.max(a.z, b.z) > R.z0) {
+        const xd = a.x - R.x0 < R.x1 - a.x ? R.x0 - m : R.x1 + m, up = b.z > a.z;
+        const zi = up ? Math.max(a.z, R.z0 - m) : Math.min(a.z, R.z1 + m);
+        const zo = up ? Math.min(b.z, R.z1 + m) : Math.max(b.z, R.z0 - m);
+        seg = [{ x: a.x, y, z: zi }, { x: xd, y, z: zi }, { x: xd, y, z: zo }, { x: a.x, y, z: zo }, b];
+        break;
+      }
+      if (eq(a.z, b.z) && a.z > R.z0 - m && a.z < R.z1 + m && Math.min(a.x, b.x) < R.x1 && Math.max(a.x, b.x) > R.x0) {
+        const zd = a.z - R.z0 < R.z1 - a.z ? R.z0 - m : R.z1 + m, up = b.x > a.x;
+        const xi = up ? Math.max(a.x, R.x0 - m) : Math.min(a.x, R.x1 + m);
+        const xo = up ? Math.min(b.x, R.x1 + m) : Math.max(b.x, R.x0 - m);
+        seg = [{ x: xi, y, z: a.z }, { x: xi, y, z: zd }, { x: xo, y, z: zd }, { x: xo, y, z: a.z }, b];
+        break;
+      }
+    }
+    out.push(...seg);
+  }
+  return clean(out);
+}
+
 function findTrunkZ(rooms, blocks = []) {
   if (!rooms.length) return 0;
   const zMin = Math.min(...rooms.map(r => r.z)), zMax = Math.max(...rooms.map(r => r.z + r.d));
@@ -191,6 +272,18 @@ export function buildModel(building, cablingIn = {}) {
     return { id: f.id, name: f.name, index: i, code: String(i), elev: i * floorStep, rooms, devices, walls, trunkZ: findTrunkZ(rooms, blocks) };
   });
 
+  // --- Schodiská a otvory v podlahe / podhľade
+  const allRooms = floors.flatMap(f => f.rooms);
+  floors.forEach((f, i) => {
+    const next = floors[i + 1];
+    f.stairs = f.devices.filter(d => d.kind === 'STAIRS').map(d => stairFrame(allRooms, d, next ? next.elev - f.elev : floorStep, S));
+  });
+  floors.forEach((f, i) => {
+    const next = floors[i + 1], prev = floors[i - 1];
+    f.ceilHoles = next ? f.stairs.map(sf => frameRect(sf, Math.max(0, sf.Uh - 0.45), sf.L, -0.03, sf.W + 0.03)) : [];
+    f.floorHoles = prev ? prev.stairs.map(sf => holeRect(sf, sf.openOn(f.rooms))) : [];
+  });
+
   // --- Racky: hlavný (MDF) a podlažné (IDF)
   let mdfInfo = null;
   floors.forEach(f => {
@@ -260,8 +353,15 @@ export function buildModel(building, cablingIn = {}) {
 
       const key = `${f.id}:${d.id}`;
       const ov = overrides[key] || {};
-      const mode = ov.mode || 'strop';
-      const route = computeRoute({ outlet, rack: f.rack, rc, f, S, mode, lane: i });
+      let mode = ov.mode || 'strop';
+      const raw = computeRoute({ outlet, rack: f.rack, rc, f, S, mode, lane: i });
+      let route = avoidHoles(raw, f, S);
+      // trasa po strope by išla ponad otvor schodiska → kábel zo zásuvky v stene ide radšej v podlahe
+      // (ak tam podlaha nie je prerušená); inak obíde otvor
+      if (!ov.mode && route.length !== raw.length && outlet.kind === 'stena') {
+        const fr = computeRoute({ outlet, rack: f.rack, rc, f, S, mode: 'podlaha', lane: i });
+        if (avoidHoles(fr, f, S).length === fr.length) { mode = 'podlaha'; route = fr; }
+      }
       const length = Math.ceil((polyLength(route) + S.slackOutlet + S.slackRack) * 2) / 2;
 
       cables.push({

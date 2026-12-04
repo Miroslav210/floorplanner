@@ -12,7 +12,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as MD from './models.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { buildModel, NET_TYPES, CABLE_GROUPS, ROUTE_MODES, LEGEND } from './cabling.js';
+import { buildModel, NET_TYPES, CABLE_GROUPS, ROUTE_MODES, LEGEND, frameRect, toUV } from './cabling.js';
 import { CATALOG, UPLINK_KINDS, modelInfo, sizeOf, findFreeU, moveItem } from './rack.js';
 
 // ---------- Stav ----------
@@ -208,55 +208,8 @@ function computeSite() {
 /** bod v súradniciach budovy i → svet (budova 0 má posun 0) */
 const toWorld = (i, x, z) => ({ x: x + site.off[i].x, z: z + site.off[i].z });
 
-// ---------- Schodisko ----------
-/**
- * Rameno schodiska podľa prvku „Schodisko“ v 2D. Dĺžka = dlhšia strana prvku, šírka aspoň 0,9 m
- * (od steny smerom do chodby). Stúpa od ľavého/horného konca (otočenie 180° v 2D = opačne).
- */
-function stairFrame(f, d, H) {
-  const alongX = d.w >= d.d;
-  const L = alongX ? d.w : d.d, Wd = alongX ? d.d : d.w;
-  const lo = alongX ? d.z : d.x, a0 = alongX ? d.x : d.z;
-  // schodiská sú nad sebou → stenu hľadáme na všetkých podlažiach (rovnaká poloha ramena všade)
-  const allRooms = st.model.floors.flatMap(x => x.rooms);
-  const wallAt = c => allRooms.some(r => alongX
-    ? (Math.abs(r.z - c) < 0.08 || Math.abs(r.z + r.d - c) < 0.08) && r.x < d.x + d.w - 0.1 && r.x + r.w > d.x + 0.1
-    : (Math.abs(r.x - c) < 0.08 || Math.abs(r.x + r.w - c) < 0.08) && r.z < d.z + d.d - 0.1 && r.z + r.d > d.z + 0.1);
-  const W = Math.max(Wd, 0.85);
-  const wLo = wallAt(lo), wHi = !wLo && wallAt(lo + Wd);
-  const v0 = wLo ? lo + 0.06 : wHi ? lo + Wd - 0.06 - W : lo + Wd / 2 - W / 2;
-  const rot = (((d.src && d.src.rotation) || 0) % 360 + 360) % 360;
-  const dir = rot >= 180 ? -1 : 1;
-  const n = Math.max(12, Math.round(H / 0.18));
-  const rise = H / n;
-  const S = st.model.settings;
-  // otvor v strope: od miesta, kde by hlava (2,1 m) narazila do stropnej dosky
-  const Uh = Math.min(L - 0.5, Math.max(0.3, (H - S.slab - 2.1 - rise) * L / (H - rise)));
-  const openSides = wLo ? [1] : wHi ? [0] : [0, 1];
-  let rotY = 0, px = a0, pz = v0, flip = false;
-  if (alongX && dir < 0) { rotY = Math.PI; px = a0 + L; pz = v0 + W; flip = true; }
-  if (!alongX && dir > 0) { rotY = -Math.PI / 2; px = v0 + W; pz = a0; flip = true; }
-  if (!alongX && dir < 0) { rotY = Math.PI / 2; px = v0; pz = a0 + L; }
-  if (!alongX) { /* px je x, pz je z */ }
-  return { d, alongX, L, W, a0, v0, dir, H, n, rise, Uh, openSides, rotY, px, pz, flip };
-}
-function stairsOf(f) {
-  if (f._stairs) return f._stairs;
-  const fl = st.model.floors;
-  const next = fl[f.index + 1];
-  const H = next ? next.elev - f.elev : st.model.settings.ceilingH + st.model.settings.slab;
-  return (f._stairs = f.devices.filter(d => d.kind === 'STAIRS').map(d => stairFrame(f, d, H)));
-}
-/** obdĺžnik v pôdoryse pre časť ramena u∈[u0,u1], v∈[v0,v1] */
-function frameRect(sf, u0, u1, v0 = 0, v1 = sf.W) {
-  const p0 = sf.dir > 0 ? sf.a0 + u0 : sf.a0 + sf.L - u1, p1 = sf.dir > 0 ? sf.a0 + u1 : sf.a0 + sf.L - u0;
-  const q0 = sf.v0 + v0, q1 = sf.v0 + v1;
-  return sf.alongX ? { x0: p0, x1: p1, z0: q0, z1: q1 } : { x0: q0, x1: q1, z0: p0, z1: p1 };
-}
-function toUV(sf, x, z) {
-  const p = sf.alongX ? x : z, q = sf.alongX ? z : x;
-  return { u: sf.dir > 0 ? p - sf.a0 : sf.a0 + sf.L - p, v: q - sf.v0 };
-}
+// ---------- Schodisko (výpočet ramien a otvorov je v cabling.js) ----------
+const stairsOf = f => f.stairs || [];
 const inRect = (r, x, z) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
 /** Obdĺžnik s otvormi → THREE.Shape (y tvaru = sign * z) */
 function rectShape(b, holes, sign) {
@@ -313,7 +266,6 @@ function rebuildAll(frame = false) {
   Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 80 });
   sun.shadow.camera.updateProjectionMatrix();
   const S = st.model.settings;
-  st.model.floors.forEach(f => { delete f._stairs; });
   builtFloors().forEach(f => buildFloor(f, P, S));
   buildBackbone(P);
   buildSite(P);
@@ -456,8 +408,8 @@ function buildFloor(f, P, S) {
   const fl = st.model.floors;
   const flights = fl[f.index + 1] ? stairsOf(f) : [];                 // ramená z tohto podlažia hore
   const below = f.index > 0 ? stairsOf(fl[f.index - 1]) : [];        // ramená zdola → otvor v podlahe
-  const holes = below.map(sf => frameRect(sf, sf.Uh, sf.L, -0.02, sf.W + 0.02));
-  const ceilHoles = flights.map(sf => frameRect(sf, Math.max(0, sf.Uh - 0.45), sf.L, -0.03, sf.W + 0.03));
+  const holes = f.floorHoles || [];
+  const ceilHoles = f.ceilHoles || [];
 
   // podlahová (stropná) doska s otvorom pre schodisko
   const slabM = new THREE.MeshStandardMaterial({ color: isDark() ? '#3d434e' : '#d4d8de', roughness: 0.9 });
@@ -517,7 +469,7 @@ function buildFloor(f, P, S) {
   }
 
   // schodisko: rameno na ďalšie podlažie + zábradlie okolo otvoru zdola
-  flights.forEach(sf => buildFlight(g, f, sf));
+  flights.forEach(sf => buildFlight(g, f, sf, fl[f.index + 1]));
   below.forEach(sf => buildHoleRail(g, f, sf, !flights.length));
 
   // Miestnosti – podlaha podľa typu + popis
@@ -571,10 +523,13 @@ function buildFloor(f, P, S) {
   });
 }
 
-/** Rameno schodiska z podlažia f na ďalšie. */
-function buildFlight(g, f, sf) {
-  const sides = sf.openSides.map(sd => sf.flip ? 1 - sd : sd);
-  const m = MD.openStairs(sf.L, sf.W, sf.H, sf.n, sides);
+/** Rameno schodiska z podlažia f na ďalšie (zábradlie tam, kde na podlaží nie je stena). */
+const GUARD_V = 0.065;   // zábradlie okolo otvoru: 6,5 cm od hrany ramena (stojí na doske)
+function buildFlight(g, f, sf, up) {
+  const loc = sd => sf.flip ? 1 - sd : sd;
+  const sides = sf.openOn(f.rooms).map(loc);
+  const joinSides = up ? sf.openOn(up.rooms).map(loc) : [];
+  const m = MD.openStairs(sf.L, sf.W, sf.H, sf.n, sides, { joinSides, joinV: GUARD_V });
   m.position.set(sf.px, 0, sf.pz);
   m.rotation.y = sf.rotY;
   m.traverse(o => { if (o.isMesh) o.userData.device = { device: sf.d, floor: f }; });
@@ -582,27 +537,31 @@ function buildFlight(g, f, sf) {
   walkSurf.ramps.push({ sf, elev: f.elev });
 }
 
-/** Zábradlie okolo otvoru v podlahe (nad ramenom z nižšieho podlažia). */
+/** Zábradlie okolo otvoru v podlahe (nad ramenom z nižšieho podlažia) – na stranách bez steny. */
 function buildHoleRail(g, f, sf, closeEnd) {
   const grp = new THREE.Group();
   grp.position.set(sf.px, 0, sf.pz);
   grp.rotation.y = sf.rotY;
   const len = sf.L - sf.Uh;
-  sf.openSides.forEach(sd => {
+  const opts = { height: 1.0, rods: 4, postStep: 1.1 };
+  const open = sf.openOn(f.rooms);
+  open.forEach(sd => {
     const ls = sf.flip ? 1 - sd : sd;
-    const r = MD.railRun(len, 0, { height: 1.0, rods: 4, postStep: 1.1 });
-    r.position.set(sf.Uh, 0, ls ? sf.W + 0.04 : -0.04);
+    const r = MD.railRun(len, 0, opts);
+    r.position.set(sf.Uh, 0, ls ? sf.W + GUARD_V : -GUARD_V);
     grp.add(r);
-    const rr = frameRect(sf, sf.Uh, sf.L, sd ? sf.W + 0.02 : -0.06, sd ? sf.W + 0.06 : -0.02);
+    const rr = frameRect(sf, sf.Uh, sf.L, sd ? sf.W + GUARD_V - 0.02 : -GUARD_V - 0.02, sd ? sf.W + GUARD_V + 0.02 : -GUARD_V + 0.02);
     wallBoxes.push({ f, ...rr, y0: f.elev, y1: f.elev + 1.05 });
   });
   if (closeEnd) {
-    // na najvyššom podlaží (ďalšie rameno už nie je) uzavrieť aj koniec otvoru
-    const r = MD.railRun(sf.W + 0.12, 0, { height: 1.0, rods: 4, postStep: 1.1 });
+    // na najvyššom podlaží (ďalšie rameno už nie je) uzavrieť aj začiatok otvoru
+    const a = open.includes(0) ? -GUARD_V : -0.02, b = open.includes(1) ? sf.W + GUARD_V : sf.W + 0.02;
+    const r = MD.railRun(b - a, 0, opts);
     r.rotation.y = -Math.PI / 2;
-    r.position.set(sf.Uh - 0.06, 0, -0.06);
+    // v lokálnom systéme skupiny ide zábradlie pozdĺž +Z od a po b (pri otočenej skupine sa strany prehodia)
+    r.position.set(sf.Uh - 0.025, 0, sf.flip ? sf.W - b : a);
     grp.add(r);
-    const rr = frameRect(sf, sf.Uh - 0.09, sf.Uh - 0.03, -0.09, sf.W + 0.09);
+    const rr = frameRect(sf, sf.Uh - 0.05, sf.Uh, a, b);
     wallBoxes.push({ f, ...rr, y0: f.elev, y1: f.elev + 1.05 });
   }
   grp.traverse(o => { if (o.isMesh) { o.castShadow = true; } });

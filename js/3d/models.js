@@ -40,7 +40,6 @@ export function initMaterials(dark) {
     lightPanel: std('#ffffff', 0.5, 0, { emissive: '#fff9ec', emissiveIntensity: 0.9 }),
     rackSide: std(dark ? '#15191f' : '#1f242b', 0.55, 0.3),
     rackDoor: std('#1b1f25', 0.5, 0.4, { alphaMap: perforatedTexture(), transparent: true, side: THREE.DoubleSide, alphaTest: 0.4 }),
-    stairs: std(dark ? '#7b8290' : '#d4d7dc', 0.8),
     rail: std('#9aa3ad', 0.3, 0.8),
     steel: std('#1c1f24', 0.55, 0.45),
     oak: std('#d2ae7e', 0.5, 0, { map: woodTexture() }),
@@ -226,43 +225,12 @@ export function toilet() {
   return g;
 }
 
-export function stairs(w, d, alongX, height) {
-  const g = new THREE.Group();
-  const L = alongX ? w : d, W = alongX ? d : w;
-  const n = Math.max(10, Math.round(height / 0.17));
-  const run = L / n, rise = height / n;
-  for (let i = 0; i < n; i++) {
-    const s = bx(alongX ? run : W - 0.1, rise * (i + 1), alongX ? W - 0.1 : run, M.stairs);
-    const p = -L / 2 + run * (i + 0.5);
-    s.position.set(alongX ? p : 0, rise * (i + 1) / 2, alongX ? 0 : p);
-    g.add(s);
-  }
-  // zábradlie
-  const railLen = Math.hypot(L, height);
-  const ang = Math.atan2(height, L);
-  [-1, 1].forEach(side => {
-    const r = cyl(0.02, 0.02, railLen, M.rail, 10);
-    r.rotation.z = alongX ? -(Math.PI / 2 - ang) : 0;
-    if (!alongX) r.rotation.x = Math.PI / 2 - ang;
-    const off = side * (W / 2 - 0.05);
-    r.position.set(alongX ? 0 : off, height / 2 + 0.95, alongX ? off : 0);
-    g.add(r);
-    for (let k = 0; k <= 4; k++) {
-      const t = k / 4, p = -L / 2 + L * t;
-      const post = cyl(0.015, 0.015, 0.95, M.rail, 8);
-      post.position.set(alongX ? p : off, height * t + 0.475, alongX ? off : p);
-      g.add(post);
-    }
-  });
-  return g;
-}
-
 /**
  * Zábradlie pozdĺž +X od 0 po len, základná čiara stúpa o rise (schody) alebo je vodorovná (otvor v strope).
  * Čierne oceľové stĺpiky, nerezové tyče rovnobežné so základnou čiarou, drevené madlo.
  * postDrop = o koľko stĺpik siaha pod základnú čiaru (pri schodoch až na schodnicu).
  */
-export function railRun(len, rise = 0, { height = 0.95, rods = 5, postDrop = 0, postStep = 1.0 } = {}) {
+export function railRun(len, rise = 0, { height = 0.95, rods = 5, postDrop = 0, postStep = 1.0, postU = 0.035, postV = 0.035, railW = 0.065 } = {}) {
   const g = new THREE.Group();
   const ang = Math.atan2(rise, len), L = Math.hypot(len, rise);
   const along = (m, y) => { m.rotation.z = ang; m.position.set(len / 2, rise / 2 + y, 0); g.add(m); return m; };
@@ -270,7 +238,7 @@ export function railRun(len, rise = 0, { height = 0.95, rods = 5, postDrop = 0, 
   for (let i = 0; i < np; i++) {
     const x = 0.04 + (len - 0.08) * i / (np - 1);
     const y0 = x * rise / len - postDrop, y1 = x * rise / len + height;
-    g.add(at(bx(0.035, y1 - y0, 0.035, M.steel), x, (y0 + y1) / 2, 0));
+    g.add(at(bx(postU, y1 - y0, postV, M.steel), x, (y0 + y1) / 2, 0));
   }
   for (let k = 1; k <= rods; k++) {
     const r = cyl(0.006, 0.006, L, M.inox, 8);
@@ -279,7 +247,7 @@ export function railRun(len, rise = 0, { height = 0.95, rods = 5, postDrop = 0, 
     g.add(r);
   }
   // drevené madlo (zaoblené), kúsok presahuje
-  along(rbox(L + 0.1, 0.045, 0.065, M.oak, 0.018), height + 0.022);
+  along(rbox(L + 0.06, 0.045, railW, M.oak, 0.018), height + 0.022);
   return g;
 }
 
@@ -288,7 +256,7 @@ export function railRun(len, rise = 0, { height = 0.95, rods = 5, postDrop = 0, 
  * Lokálne: stúpa pozdĺž +X (0..L), šírka pozdĺž +Z (0..W), výška 0..H, n výšok stupňa.
  * railSides: ktoré strany majú zábradlie (0 = z=0, 1 = z=W).
  */
-export function openStairs(L, W, H, n, railSides = [1]) {
+export function openStairs(L, W, H, n, railSides = [1], { joinSides = [], joinV = 0.065 } = {}) {
   const g = new THREE.Group();
   const rise = H / n, run = L / (n - 1);
   const slope = rise / run;
@@ -315,11 +283,20 @@ export function openStairs(L, W, H, n, railSides = [1]) {
     // úchytky stupňa na schodnici (L profil)
     [T + 0.012, W - T - 0.012].forEach(z => g.add(at(bx(b - a - 0.06, 0.035, 0.018, M.steel), (a + b) / 2, i * rise - 0.058, z)));
   }
-  // zábradlie: stĺpiky na vonkajšej strane schodnice
+  // zábradlie: ploché oceľové stĺpiky priskrutkované zvonka na schodnicu, madlo končí tam,
+  // kde dosiahne výšku zábradlia horného podlažia (1 m) a plynule sa naň napojí
+  const uEnd = Math.min(L, (H + 0.05 - rise) * L / H);
   railSides.forEach(side => {
-    const r = railRun(L, H, { postDrop: 0.22, postStep: 1.0 });
-    r.position.set(0, rise, side ? W + 0.022 : -0.022);
+    const vOut = side ? W + 0.006 : -0.006;
+    const r = railRun(uEnd, uEnd * H / L, { postDrop: 0.22, postStep: 1.0, postU: 0.04, postV: 0.012, railW: 0.05 });
+    r.position.set(0, rise, vOut);
     g.add(r);
+    if (joinSides.includes(side)) {
+      // spojka madla k zábradliu okolo otvoru (vodorovne, kolmo na rameno)
+      const len = joinV - 0.006 + 0.03;
+      g.add(at(rbox(0.05, 0.045, len, M.oak, 0.018), uEnd + 0.005, H + 1.022, side ? W + 0.006 + len / 2 - 0.015 : -0.006 - len / 2 + 0.015));
+      g.add(at(bx(0.035, 0.12, 0.035, M.steel), uEnd + 0.005, H + 0.95, side ? W + joinV : -joinV));
+    }
   });
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   return g;
