@@ -50,7 +50,7 @@ function themeNumber(name, fallback) {
 // Dvere s čítačkou: jeden prvok (dvere) + malá ikonka čítačky na vonkajšej strane
 function isReaderDoor(d) {
   const text = `${d.name || ''} ${d.model || ''}`.toLowerCase();
-  return d.model === 'Door-BCU' || (/dvere|door/.test(text) && /[cč][ií]ta[cč]k|bcu/.test(text));
+  return d.model === 'Door-BCU' || d.model === 'Door2-BCU' || (/dvere|door/.test(text) && /[cč][ií]ta[cč]k|bcu/.test(text));
 }
 
 function isGlassWall(d) {
@@ -167,7 +167,7 @@ function renderCanvasElements() {
   const canvas = document.getElementById('canvas');
   if (!canvas) return;
 
-  const elements = canvas.querySelectorAll('.room-element, .device-element, .ghost-element');
+  const elements = canvas.querySelectorAll('.room-element, .device-element, .ghost-element, .wifi-range');
   elements.forEach(el => el.remove());
 
   const floor = getActiveFloor();
@@ -259,6 +259,8 @@ function renderCanvasElements() {
     canvas.appendChild(roomEl);
   });
 
+  renderWifiRanges(canvas, floor);
+
   // 3. Primitive Blocks (Zariadenia, dvere, nábytok ako jednoduché bloky)
   floor.devices = floor.devices || [];
   floor.devices.forEach(d => {
@@ -318,6 +320,23 @@ function renderCanvasElements() {
     }
 
     canvas.appendChild(devEl);
+  });
+}
+
+// Dosah Wi-Fi AP: kruh ≈ 5 m (500 px) okolo stredu každého AP na aktuálnom podlaží
+const WIFI_RANGE_PX = 500;
+function renderWifiRanges(canvas, floor) {
+  if (!appState.showWifiRange) return;
+  (floor.devices || []).forEach(d => {
+    if (typeof getDeviceIconKey !== 'function' || getDeviceIconKey(d) !== 'wifi') return;
+    const cx = d.x + (d.w || 40) / 2;
+    const cy = d.y + (d.h || 40) / 2;
+    const el = document.createElement('div');
+    el.className = 'wifi-range';
+    el.style.left = (cx - WIFI_RANGE_PX) + 'px';
+    el.style.top = (cy - WIFI_RANGE_PX) + 'px';
+    el.style.width = el.style.height = (2 * WIFI_RANGE_PX) + 'px';
+    canvas.appendChild(el);
   });
 }
 

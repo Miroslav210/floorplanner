@@ -284,6 +284,14 @@ function setupHeaderEvents() {
     };
   }
 
+  const wifiRangeToggle = document.getElementById('wifiRangeToggle');
+  if (wifiRangeToggle) {
+    wifiRangeToggle.onchange = (e) => {
+      appState.showWifiRange = e.target.checked;
+      renderCanvasElements();
+    };
+  }
+
   const ghostFloorToggle = document.getElementById('ghostFloorToggle');
   if (ghostFloorToggle) {
     ghostFloorToggle.onchange = (e) => {

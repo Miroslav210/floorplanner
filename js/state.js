@@ -15,6 +15,7 @@ const appState = {
   showLabels: true,
   showDims: false,
   showGhostFloor: true,
+  showWifiRange: false,
 
   canvasWidthMeter: 27.5,
   canvasHeightMeter: 15.6,
