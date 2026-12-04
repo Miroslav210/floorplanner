@@ -3879,6 +3879,16 @@
               "w": 60,
               "h": 20,
               "rotation": 0
+            },
+            {
+              "id": 2000000200001,
+              "icon": "🖥️",
+              "name": "Rack ROUTER B – záložné pripojenie (LTE/ISP)",
+              "x": 1240,
+              "y": 500,
+              "w": 60,
+              "h": 100,
+              "rotation": 0
             }
           ],
           "drawData": ""
