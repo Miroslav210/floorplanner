@@ -41,7 +41,10 @@ export function initMaterials(dark) {
     rackSide: std(dark ? '#15191f' : '#1f242b', 0.55, 0.3),
     rackDoor: std('#1b1f25', 0.5, 0.4, { alphaMap: perforatedTexture(), transparent: true, side: THREE.DoubleSide, alphaTest: 0.4 }),
     stairs: std(dark ? '#7b8290' : '#d4d7dc', 0.8),
-    rail: std('#9aa3ad', 0.3, 0.8)
+    rail: std('#9aa3ad', 0.3, 0.8),
+    steel: std('#1c1f24', 0.55, 0.45),
+    oak: std('#d2ae7e', 0.5, 0, { map: woodTexture() }),
+    inox: std('#c9cfd6', 0.25, 0.85)
   };
   return M;
 }
@@ -252,6 +255,108 @@ export function stairs(w, d, alongX, height) {
     }
   });
   return g;
+}
+
+/**
+ * Zábradlie pozdĺž +X od 0 po len, základná čiara stúpa o rise (schody) alebo je vodorovná (otvor v strope).
+ * Čierne oceľové stĺpiky, nerezové tyče rovnobežné so základnou čiarou, drevené madlo.
+ * postDrop = o koľko stĺpik siaha pod základnú čiaru (pri schodoch až na schodnicu).
+ */
+export function railRun(len, rise = 0, { height = 0.95, rods = 5, postDrop = 0, postStep = 1.0 } = {}) {
+  const g = new THREE.Group();
+  const ang = Math.atan2(rise, len), L = Math.hypot(len, rise);
+  const along = (m, y) => { m.rotation.z = ang; m.position.set(len / 2, rise / 2 + y, 0); g.add(m); return m; };
+  const np = Math.max(2, Math.ceil(len / postStep) + 1);
+  for (let i = 0; i < np; i++) {
+    const x = 0.04 + (len - 0.08) * i / (np - 1);
+    const y0 = x * rise / len - postDrop, y1 = x * rise / len + height;
+    g.add(at(bx(0.035, y1 - y0, 0.035, M.steel), x, (y0 + y1) / 2, 0));
+  }
+  for (let k = 1; k <= rods; k++) {
+    const r = cyl(0.006, 0.006, L, M.inox, 8);
+    r.rotation.z = ang - Math.PI / 2;
+    r.position.set(len / 2, rise / 2 + k * (height - 0.12) / (rods + 0.6), 0);
+    g.add(r);
+  }
+  // drevené madlo (zaoblené), kúsok presahuje
+  along(rbox(L + 0.1, 0.045, 0.065, M.oak, 0.018), height + 0.022);
+  return g;
+}
+
+/**
+ * Otvorené priame schodisko: oceľové schodnice po bokoch, drevené stupne, pod ním nič.
+ * Lokálne: stúpa pozdĺž +X (0..L), šírka pozdĺž +Z (0..W), výška 0..H, n výšok stupňa.
+ * railSides: ktoré strany majú zábradlie (0 = z=0, 1 = z=W).
+ */
+export function openStairs(L, W, H, n, railSides = [1]) {
+  const g = new THREE.Group();
+  const rise = H / n, run = L / (n - 1);
+  const slope = rise / run;
+  const T = 0.012;
+  // schodnice: plech nad čiarou nosov stupňov
+  const top0 = rise + 0.05, depth = 0.3;
+  const sh = new THREE.Shape();
+  const u0 = Math.max(0.02, (depth - top0) / slope);
+  sh.moveTo(0, 0); sh.lineTo(u0, 0); sh.lineTo(L, Math.max(H - (depth - 0.05), 0.05)); sh.lineTo(L, H + 0.05); sh.lineTo(0, top0); sh.closePath();
+  const sg = new THREE.ExtrudeGeometry(sh, { depth: T, bevelEnabled: false });
+  [0, W - T].forEach(z => {
+    const m = new THREE.Mesh(sg, M.steel);
+    m.position.z = z;
+    g.add(m);
+    // pätka
+    g.add(at(bx(0.16, 0.01, 0.07, M.steel), 0.06, 0.005, z + T / 2));
+  });
+  // stupne (drevo) s malým nosom
+  for (let i = 1; i < n; i++) {
+    const a = (i - 1) * run - (i > 1 ? 0.03 : 0), b = i * run - 0.004;
+    const s = bx(b - a, 0.04, W - 2 * T - 0.006, M.oak);
+    s.position.set((a + b) / 2, i * rise - 0.02, W / 2);
+    g.add(s);
+    // úchytky stupňa na schodnici (L profil)
+    [T + 0.012, W - T - 0.012].forEach(z => g.add(at(bx(b - a - 0.06, 0.035, 0.018, M.steel), (a + b) / 2, i * rise - 0.058, z)));
+  }
+  // zábradlie: stĺpiky na vonkajšej strane schodnice
+  railSides.forEach(side => {
+    const r = railRun(L, H, { postDrop: 0.22, postStep: 1.0 });
+    r.position.set(0, rise, side ? W + 0.022 : -0.022);
+    g.add(r);
+  });
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return g;
+}
+
+/** Fasáda s oknami (pre budovu, ktorá sa nekreslí detailne). */
+export function facadeTexture(dark) {
+  return canvasTex('facade' + dark, 256, 256, (x, w, h) => {
+    x.fillStyle = dark ? '#5b636f' : '#e9ecef'; x.fillRect(0, 0, w, h);
+    x.fillStyle = dark ? '#1f2a37' : '#7f97ad';
+    x.fillRect(w * 0.12, h * 0.25, w * 0.76, h * 0.5);
+    x.fillStyle = dark ? '#334155' : '#a9bccd';
+    x.fillRect(w * 0.12, h * 0.25, w * 0.76, h * 0.08);
+    x.fillStyle = dark ? '#4b5563' : '#cfd5dc';
+    x.fillRect(0, h * 0.9, w, h * 0.1);
+  });
+}
+export function grassTexture() {
+  return canvasTex('grass', 256, 256, (x, w, h) => {
+    x.fillStyle = '#6f9a4f'; x.fillRect(0, 0, w, h);
+    const r = rnd(11);
+    for (let i = 0; i < 2600; i++) {
+      x.fillStyle = `rgba(${40 + r() * 60},${90 + r() * 70},${30 + r() * 30},${0.25 + r() * 0.3})`;
+      x.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 3);
+    }
+  });
+}
+export function pavingTexture() {
+  return canvasTex('paving', 256, 256, (x, w, h) => {
+    x.fillStyle = '#b9b4ab'; x.fillRect(0, 0, w, h);
+    x.strokeStyle = 'rgba(90,85,78,.45)'; x.lineWidth = 2;
+    for (let i = 0; i <= 4; i++) { x.beginPath(); x.moveTo(0, i * h / 4); x.lineTo(w, i * h / 4); x.stroke(); }
+    for (let j = 0; j < 4; j++) for (let i = 0; i <= 2; i++) {
+      const off = j % 2 ? w / 4 : 0;
+      x.beginPath(); x.moveTo(off + i * w / 2, j * h / 4); x.lineTo(off + i * w / 2, (j + 1) * h / 4); x.stroke();
+    }
+  });
 }
 
 // ---------- IT zariadenia ----------

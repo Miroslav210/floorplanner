@@ -20,6 +20,8 @@ const st = {
   data: null,            // celé JSON (buildings, …, cabling)
   model: null,           // vypočítaný model kabeláže
   floor: 0,              // index podlažia alebo 'all'
+  bi: 0,                 // index aktuálnej (detailne kreslenej) budovy
+  models: [],            // model kabeláže pre každú budovu
   view: 'orbit',
   sel: null,             // { type: 'cable'|'device'|'rack'|'room'|'bb', ref }
   hidden: new Set(),     // skryté skupiny káblov
@@ -38,6 +40,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffe
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;   // scéna je statická → tiene sa prepočítajú len pri zmene
 vp.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -84,6 +87,7 @@ function applyQuality() {
   sun.castShadow = hi;
   const b = $('qualityBtn');
   if (b) b.textContent = hi ? '⚙ Vysoká' : '⚙ Nízka';
+  renderer.shadowMap.needsUpdate = true;
   resize();
 }
 
@@ -92,7 +96,9 @@ scene.add(root);
 const pickables = [];
 const cableObjs = new Map();     // key -> { group, mat, cable }
 const roomLabels = [];           // { el, pos }
-const wallBoxes = [];            // steny pre kolízie pri chodení
+const wallBoxes = [];            // steny a zábradlia pre kolízie pri chodení (aj výška y0–y1)
+const floorGroups = [];          // skupiny podlaží aktuálnej budovy (index = podlažie)
+let walkSurf = { floors: [], ramps: [] };   // plochy, po ktorých sa dá chodiť
 const ceilings = [];             // podhľady (viditeľné pri chodení)
 const labelLayer = document.createElement('div');
 labelLayer.className = 'label-layer';
@@ -144,7 +150,7 @@ function segment(a, b, radius, mat) {
 // ---------- Načítanie dát ----------
 async function loadInitial() {
   try {
-    const res = await fetch('NEXUS_prizemie_1NP.json', { cache: 'no-store' });
+    const res = await fetch('NEXUS_navrh_budovy.json', { cache: 'no-store' });
     if (!res.ok) throw new Error(res.status);
     setData(await res.json());
   } catch (e) {
@@ -157,6 +163,7 @@ function setData(data) {
   if (!st.data.cabling) st.data.cabling = { version: 1, overrides: {} };
   if (!st.data.cabling.overrides) st.data.cabling.overrides = {};
   st.sel = null;
+  st.bi = 0;
   recompute();
   if (st.floor !== 'all' && st.floor >= st.model.floors.length) st.floor = 0;
   renderFloorTabs();
@@ -164,12 +171,112 @@ function setData(data) {
 }
 
 function recompute() {
-  st.model = buildModel(st.data.buildings[0], st.data.cabling);
+  st.models = st.data.buildings.map(b => buildModel(b, st.data.cabling));
+  st.models.forEach((m, i) => { m.name = st.data.buildings[i].name || `Budova ${i + 1}`; });
+  st.bi = Math.min(st.bi, st.models.length - 1);
+  st.model = st.models[st.bi];
+  computeSite();
+}
+
+// ---------- Areál: rozmiestnenie budov na pozemku ----------
+const SITE_GAP = 60;      // vzdialenosť budov (m) – rovnaká ako na stránke Kabeláž
+const GROUND_Y = -0.12;   // terén je tesne pod podlahou prízemia
+let site = { off: [{ x: 0, z: 0 }], boxes: [], doors: [] };
+function buildingBox(m) {
+  const bs = m.floors.map(floorBounds);
+  return { x0: Math.min(...bs.map(b => b.x0)), x1: Math.max(...bs.map(b => b.x1)), z0: Math.min(...bs.map(b => b.z0)), z1: Math.max(...bs.map(b => b.z1)) };
+}
+function mainDoor(m, box) {
+  const f = m.floors[0];
+  const ds = f.devices.filter(d => d.kind === 'DOOR' || d.kind === 'DOOR2').map(d => {
+    const cx = d.x + d.w / 2, cz = d.z + d.d / 2;
+    const e = [{ dd: cz - box.z0, x: cx, z: box.z0, nx: 0, nz: -1 }, { dd: box.z1 - cz, x: cx, z: box.z1, nx: 0, nz: 1 }, { dd: cx - box.x0, x: box.x0, z: cz, nx: -1, nz: 0 }, { dd: box.x1 - cx, x: box.x1, z: cz, nx: 1, nz: 0 }].sort((a, b) => a.dd - b.dd)[0];
+    return { ...e, score: e.dd - (d.kind === 'DOOR2' ? 0.3 : 0) };
+  }).filter(e => e.dd < 0.4).sort((a, b) => a.score - b.score);
+  return ds[0] || { x: (box.x0 + box.x1) / 2, z: box.z1, nx: 0, nz: 1 };
+}
+function computeSite() {
+  const boxes = st.models.map(buildingBox);
+  const off = [];
+  boxes.forEach((b, i) => {
+    if (!i) { off.push({ x: 0, z: 0 }); return; }
+    const p = boxes[i - 1], po = off[i - 1];
+    off.push({ x: po.x + p.x1 + SITE_GAP - b.x0, z: po.z + p.z1 - b.z1 });
+  });
+  site = { off, boxes, doors: st.models.map((m, i) => mainDoor(m, boxes[i])) };
+}
+/** bod v súradniciach budovy i → svet (budova 0 má posun 0) */
+const toWorld = (i, x, z) => ({ x: x + site.off[i].x, z: z + site.off[i].z });
+
+// ---------- Schodisko ----------
+/**
+ * Rameno schodiska podľa prvku „Schodisko“ v 2D. Dĺžka = dlhšia strana prvku, šírka aspoň 0,9 m
+ * (od steny smerom do chodby). Stúpa od ľavého/horného konca (otočenie 180° v 2D = opačne).
+ */
+function stairFrame(f, d, H) {
+  const alongX = d.w >= d.d;
+  const L = alongX ? d.w : d.d, Wd = alongX ? d.d : d.w;
+  const lo = alongX ? d.z : d.x, a0 = alongX ? d.x : d.z;
+  // schodiská sú nad sebou → stenu hľadáme na všetkých podlažiach (rovnaká poloha ramena všade)
+  const allRooms = st.model.floors.flatMap(x => x.rooms);
+  const wallAt = c => allRooms.some(r => alongX
+    ? (Math.abs(r.z - c) < 0.08 || Math.abs(r.z + r.d - c) < 0.08) && r.x < d.x + d.w - 0.1 && r.x + r.w > d.x + 0.1
+    : (Math.abs(r.x - c) < 0.08 || Math.abs(r.x + r.w - c) < 0.08) && r.z < d.z + d.d - 0.1 && r.z + r.d > d.z + 0.1);
+  const W = Math.max(Wd, 0.85);
+  const wLo = wallAt(lo), wHi = !wLo && wallAt(lo + Wd);
+  const v0 = wLo ? lo + 0.06 : wHi ? lo + Wd - 0.06 - W : lo + Wd / 2 - W / 2;
+  const rot = (((d.src && d.src.rotation) || 0) % 360 + 360) % 360;
+  const dir = rot >= 180 ? -1 : 1;
+  const n = Math.max(12, Math.round(H / 0.18));
+  const rise = H / n;
+  const S = st.model.settings;
+  // otvor v strope: od miesta, kde by hlava (2,1 m) narazila do stropnej dosky
+  const Uh = Math.min(L - 0.5, Math.max(0.3, (H - S.slab - 2.1 - rise) * L / (H - rise)));
+  const openSides = wLo ? [1] : wHi ? [0] : [0, 1];
+  let rotY = 0, px = a0, pz = v0, flip = false;
+  if (alongX && dir < 0) { rotY = Math.PI; px = a0 + L; pz = v0 + W; flip = true; }
+  if (!alongX && dir > 0) { rotY = -Math.PI / 2; px = v0 + W; pz = a0; flip = true; }
+  if (!alongX && dir < 0) { rotY = Math.PI / 2; px = v0; pz = a0 + L; }
+  if (!alongX) { /* px je x, pz je z */ }
+  return { d, alongX, L, W, a0, v0, dir, H, n, rise, Uh, openSides, rotY, px, pz, flip };
+}
+function stairsOf(f) {
+  if (f._stairs) return f._stairs;
+  const fl = st.model.floors;
+  const next = fl[f.index + 1];
+  const H = next ? next.elev - f.elev : st.model.settings.ceilingH + st.model.settings.slab;
+  return (f._stairs = f.devices.filter(d => d.kind === 'STAIRS').map(d => stairFrame(f, d, H)));
+}
+/** obdĺžnik v pôdoryse pre časť ramena u∈[u0,u1], v∈[v0,v1] */
+function frameRect(sf, u0, u1, v0 = 0, v1 = sf.W) {
+  const p0 = sf.dir > 0 ? sf.a0 + u0 : sf.a0 + sf.L - u1, p1 = sf.dir > 0 ? sf.a0 + u1 : sf.a0 + sf.L - u0;
+  const q0 = sf.v0 + v0, q1 = sf.v0 + v1;
+  return sf.alongX ? { x0: p0, x1: p1, z0: q0, z1: q1 } : { x0: q0, x1: q1, z0: p0, z1: p1 };
+}
+function toUV(sf, x, z) {
+  const p = sf.alongX ? x : z, q = sf.alongX ? z : x;
+  return { u: sf.dir > 0 ? p - sf.a0 : sf.a0 + sf.L - p, v: q - sf.v0 };
+}
+const inRect = (r, x, z) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+/** Obdĺžnik s otvormi → THREE.Shape (y tvaru = sign * z) */
+function rectShape(b, holes, sign) {
+  const sh = new THREE.Shape();
+  sh.moveTo(b.x0, sign * b.z0); sh.lineTo(b.x1, sign * b.z0); sh.lineTo(b.x1, sign * b.z1); sh.lineTo(b.x0, sign * b.z1); sh.closePath();
+  holes.forEach(h => {
+    const p = new THREE.Path();
+    p.moveTo(h.x0, sign * h.z0); p.lineTo(h.x0, sign * h.z1); p.lineTo(h.x1, sign * h.z1); p.lineTo(h.x1, sign * h.z0); p.closePath();
+    sh.holes.push(p);
+  });
+  return sh;
 }
 
 // ---------- Stavba scény ----------
 function visibleFloors() {
   return st.floor === 'all' ? st.model.floors : [st.model.floors[st.floor]];
+}
+/** Pri chodení sa postavia všetky podlažia budovy (viditeľné sú len susedné), inak len vybrané. */
+function builtFloors() {
+  return st.view === 'walk' ? st.model.floors : visibleFloors();
 }
 
 function floorBounds(f) {
@@ -189,6 +296,8 @@ function clearRoot() {
   roomLabels.length = 0;
   wallBoxes.length = 0;
   ceilings.length = 0;
+  floorGroups.length = 0;
+  walkSurf = { floors: [], ramps: [] };
   labelLayer.innerHTML = '';
 }
 
@@ -204,8 +313,16 @@ function rebuildAll(frame = false) {
   Object.assign(sun.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 80 });
   sun.shadow.camera.updateProjectionMatrix();
   const S = st.model.settings;
-  visibleFloors().forEach(f => buildFloor(f, P, S));
+  st.model.floors.forEach(f => { delete f._stairs; });
+  builtFloors().forEach(f => buildFloor(f, P, S));
   buildBackbone(P);
+  buildSite(P);
+  // pri pohľade na vyššie podlažie: nižšie podlažia ako jednoduchý obal
+  if (st.view !== 'walk' && st.floor !== 'all' && st.floor > 0) {
+    const sh = buildShell(st.model, st.model.floors.slice(0, st.floor), P);
+    root.add(sh);
+  }
+  updateFloorVis(true);
   applyXray();
   applySelectionLook();
   updateCeilings();
@@ -214,7 +331,116 @@ function rebuildAll(frame = false) {
   renderDetail();
   renderCableLegend();
   updateHud();
-  if (frame) frameView(st.view === 'walk' ? 'orbit' : st.view, false);
+  if (frame && st.view !== 'walk') frameView(st.view, false);
+  renderer.shadowMap.needsUpdate = true;
+}
+
+/** Pri chodení: vnútri budovy len aktuálne a susedné podlažie (výkon), zvonka celá budova. */
+let lastVisKey = '';
+function updateFloorVis(force = false) {
+  let key = 'all';
+  if (st.view === 'walk') {
+    const bb = site.boxes[st.bi];
+    const inside = bb && camera.position.x > bb.x0 && camera.position.x < bb.x1 && camera.position.z > bb.z0 && camera.position.z < bb.z1;
+    key = inside ? 'f' + st.floor : 'out';
+  }
+  if (!force && key === lastVisKey) return;
+  lastVisKey = key;
+  floorGroups.forEach((g, i) => { if (g) g.visible = key === 'all' || key === 'out' || Math.abs(i - st.floor) <= 1; });
+  renderer.shadowMap.needsUpdate = true;
+}
+
+// ---------- Okolie: tráva, chodníky, ostatné budovy ----------
+function buildSite(P) {
+  const sg = new THREE.Group();
+  sg.position.set(-site.off[st.bi].x, 0, -site.off[st.bi].z);
+  root.add(sg);
+  const W = site.boxes.map((b, i) => ({ x0: b.x0 + site.off[i].x, x1: b.x1 + site.off[i].x, z0: b.z0 + site.off[i].z, z1: b.z1 + site.off[i].z }));
+  const ext = { x0: Math.min(...W.map(b => b.x0)) - 45, x1: Math.max(...W.map(b => b.x1)) + 45, z0: Math.min(...W.map(b => b.z0)) - 40, z1: Math.max(...W.map(b => b.z1)) + 40 };
+  site.ext = ext;
+  // tráva
+  const gt = MD.grassTexture().clone(); gt.needsUpdate = true;
+  gt.repeat.set((ext.x1 - ext.x0) / 3, (ext.z1 - ext.z0) / 3);
+  const grass = new THREE.Mesh(new THREE.PlaneGeometry(ext.x1 - ext.x0, ext.z1 - ext.z0), new THREE.MeshStandardMaterial({ map: gt, color: isDark() ? '#6c7a64' : '#ffffff', roughness: 1 }));
+  grass.rotation.x = -Math.PI / 2;
+  grass.position.set((ext.x0 + ext.x1) / 2, GROUND_Y - 0.01, (ext.z0 + ext.z1) / 2);
+  grass.receiveShadow = true;
+  sg.add(grass);
+  // chodníky: od hlavného vchodu von a medzi budovami
+  const pm = new THREE.MeshStandardMaterial({ map: MD.pavingTexture(), color: isDark() ? '#8d8a85' : '#ffffff', roughness: 0.9 });
+  const pave = (x0, z0, x1, z1) => {
+    const w = Math.abs(x1 - x0), d = Math.abs(z1 - z0);
+    const t = pm.map.clone(); t.needsUpdate = true; t.repeat.set(w / 1.2, d / 1.2);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), new THREE.MeshStandardMaterial({ map: t, color: pm.color, roughness: 0.9 }));
+    m.position.set((x0 + x1) / 2, GROUND_Y - 0.02, (z0 + z1) / 2);
+    m.receiveShadow = true;
+    sg.add(m);
+  };
+  const PW = 2.4, OUT = 6;
+  const ends = site.doors.map((d, i) => {
+    const p = toWorld(i, d.x, d.z);
+    const e = { x: p.x + d.nx * OUT, z: p.z + d.nz * OUT };
+    pave(Math.min(p.x, e.x) - (d.nx ? 0 : PW / 2), Math.min(p.z, e.z) - (d.nz ? 0 : PW / 2), Math.max(p.x, e.x) + (d.nx ? 0 : PW / 2), Math.max(p.z, e.z) + (d.nz ? 0 : PW / 2));
+    pave(p.x - 2.5, p.z - (d.nz ? 0 : 2.5), p.x + 2.5, p.z + (d.nz ? 2.5 * d.nz : 2.5));
+    return e;
+  });
+  for (let i = 1; i < ends.length; i++) {
+    const a = ends[i - 1], b = ends[i];
+    pave(Math.min(a.x, b.x) - PW / 2, a.z - PW / 2, Math.max(a.x, b.x) + PW / 2, a.z + PW / 2);
+    if (Math.abs(b.z - a.z) > 0.01) pave(b.x - PW / 2, Math.min(a.z, b.z) - PW / 2, b.x + PW / 2, Math.max(a.z, b.z) + PW / 2);
+  }
+  // pár stromov pozdĺž chodníka
+  if (ends.length > 1) {
+    const trunkM = new THREE.MeshStandardMaterial({ color: '#6b4a2b', roughness: 0.9 });
+    const leafM = new THREE.MeshStandardMaterial({ color: isDark() ? '#3f6b3a' : '#5d9450', roughness: 0.9, flatShading: true });
+    const a = ends[0], b = ends[ends.length - 1];
+    // len medzi budovami (nie pred fasádou)
+    const gx0 = Math.min(...W.map(q => q.x1)) + 4, gx1 = Math.max(...W.map(q => q.x0)) - 4;
+    const n = Math.max(2, Math.floor((gx1 - gx0) / 9));
+    const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.16, 2.4, 7), trunkM, n * 2);
+    const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.5, 1), leafM, n * 2);
+    const o = new THREE.Object3D();
+    let k = 0;
+    for (let i = 0; i < n; i++) for (const sd of [-1, 1]) {
+      const x = gx0 + i * (gx1 - gx0) / Math.max(1, n - 1), z = a.z + sd * 4.2;
+      o.position.set(x, GROUND_Y + 1.2, z); o.scale.set(1, 1, 1); o.updateMatrix(); trunks.setMatrixAt(k, o.matrix);
+      o.position.set(x, GROUND_Y + 3.1, z); o.scale.set(1, 1.15, 1); o.updateMatrix(); crowns.setMatrixAt(k, o.matrix);
+      k++;
+    }
+    trunks.castShadow = crowns.castShadow = true;
+    sg.add(trunks, crowns);
+  }
+  // ostatné budovy – len obal (výkon)
+  st.models.forEach((m, i) => {
+    if (i === st.bi) return;
+    const sh = buildShell(m, m.floors, P, site.doors[i]);
+    sh.position.set(site.off[i].x, 0, site.off[i].z);
+    sg.add(sh);
+  });
+}
+
+/** Jednoduchý obal budovy (fasáda s oknami, strecha) – pre budovu, v ktorej nie sme. */
+function buildShell(m, floors, P, door = null) {
+  const g = new THREE.Group();
+  const S = m.settings;
+  const roofM = new THREE.MeshStandardMaterial({ color: isDark() ? '#3d434e' : '#9aa1ab', roughness: 0.9 });
+  floors.forEach((f, idx) => {
+    const b = floorBounds(f);
+    const w = b.x1 - b.x0, d = b.z1 - b.z0, h = S.ceilingH + S.slab;
+    const side = n => { const t = MD.facadeTexture(isDark()).clone(); t.needsUpdate = true; t.repeat.set(Math.round(n / 3), 1); return new THREE.MeshStandardMaterial({ map: t, roughness: 0.85 }); };
+    const mx = side(d), mz = side(w);
+    const top = idx === floors.length - 1 ? roofM : mx;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [mx, mx, top, roofM, mz, mz]);
+    mesh.position.set(b.cx, f.elev - S.slab + h / 2, b.cz);
+    mesh.castShadow = mesh.receiveShadow = true;
+    g.add(mesh);
+  });
+  if (door && floors.length && floors[0].index === 0) {
+    const dm = new THREE.Mesh(new THREE.BoxGeometry(door.nx ? 0.06 : 2.0, 2.2, door.nx ? 2.0 : 0.06), new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.3, metalness: 0.3 }));
+    dm.position.set(door.x + door.nx * 0.02, 1.1, door.z + door.nz * 0.02);
+    g.add(dm);
+  }
+  return g;
 }
 
 function mixColor(a, b, t) { return new THREE.Color(a).lerp(new THREE.Color(b), t).getStyle(); }
@@ -224,48 +450,75 @@ function buildFloor(f, P, S) {
   g.position.y = f.elev;
   g.userData.floor = f;
   root.add(g);
+  floorGroups[f.index] = g;
   const b = floorBounds(f);
   const Mt = MD.mats();
+  const fl = st.model.floors;
+  const flights = fl[f.index + 1] ? stairsOf(f) : [];                 // ramená z tohto podlažia hore
+  const below = f.index > 0 ? stairsOf(fl[f.index - 1]) : [];        // ramená zdola → otvor v podlahe
+  const holes = below.map(sf => frameRect(sf, sf.Uh, sf.L, -0.02, sf.W + 0.02));
+  const ceilHoles = flights.map(sf => frameRect(sf, Math.max(0, sf.Uh - 0.45), sf.L, -0.03, sf.W + 0.03));
 
-  // zem a podlahová doska
-  if (f.index === 0 || st.floor !== 'all') {
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: mixColor(P.bg, isDark() ? '#000000' : '#9aa4b2', 0.12), roughness: 1 }));
-    ground.rotation.x = -Math.PI / 2; ground.position.y = -0.13; ground.receiveShadow = true;
-    g.add(ground);
-  }
+  // podlahová (stropná) doska s otvorom pre schodisko
   const slabM = new THREE.MeshStandardMaterial({ color: isDark() ? '#3d434e' : '#d4d8de', roughness: 0.9 });
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(b.x1 - b.x0 + 0.5, 0.12, b.z1 - b.z0 + 0.5), slabM);
-  slab.position.set(b.cx, -0.06, b.cz); slab.receiveShadow = true; slab.castShadow = true;
+  const sb = { x0: b.x0 - 0.25, x1: b.x1 + 0.25, z0: b.z0 - 0.25, z1: b.z1 + 0.25 };
+  const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(rectShape(sb, holes, -1), { depth: S.slab, bevelEnabled: false }), slabM);
+  slab.rotation.x = -Math.PI / 2; slab.position.y = -S.slab;
+  slab.receiveShadow = true; slab.castShadow = true;
   g.add(slab);
+  walkSurf.floors.push({ elev: f.elev, b, holes });
 
   // chodba: vinyl po celom pôdoryse (miestnosti majú vlastnú podlahu navrchu)
   const ctex = MD.floorTexture('tiles', '').clone(); ctex.needsUpdate = true;
-  ctex.repeat.set((b.x1 - b.x0) / 0.5, (b.z1 - b.z0) / 0.5);
-  const corr = new THREE.Mesh(new THREE.PlaneGeometry(b.x1 - b.x0, b.z1 - b.z0), new THREE.MeshStandardMaterial({ map: ctex, color: isDark() ? '#7d8592' : '#d9dde3', roughness: 0.4 }));
-  corr.rotation.x = -Math.PI / 2; corr.position.set(b.cx, 0.001, b.cz); corr.receiveShadow = true;
+  ctex.repeat.set(1 / 0.5, 1 / 0.5);
+  const corr = new THREE.Mesh(new THREE.ShapeGeometry(rectShape(b, holes, -1)), new THREE.MeshStandardMaterial({ map: ctex, color: isDark() ? '#7d8592' : '#d9dde3', roughness: 0.4 }));
+  corr.rotation.x = -Math.PI / 2; corr.position.y = 0.001; corr.receiveShadow = true;
   g.add(corr);
 
-  // podhľad + svietidlá po celom podlaží (viditeľné zdola, pri chodení)
+  // podhľad + svietidlá po celom podlaží (viditeľné zdola, pri chodení), otvor nad schodiskom
   {
     const cg = new THREE.Group();
     const W = b.x1 - b.x0, D = b.z1 - b.z0;
-    const ct = Mt.ceiling.map.clone(); ct.needsUpdate = true; ct.repeat.set(W / 0.6, D / 0.6);
-    const cm = new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ map: ct, roughness: 0.95, color: '#f7f7f5' }));
-    cm.rotation.x = Math.PI / 2; cm.position.set(b.cx, S.suspH, b.cz);
+    const ct = Mt.ceiling.map.clone(); ct.needsUpdate = true; ct.repeat.set(1 / 0.6, 1 / 0.6);
+    const cm = new THREE.Mesh(new THREE.ShapeGeometry(rectShape(b, ceilHoles, 1)), new THREE.MeshStandardMaterial({ map: ct, roughness: 0.95, color: '#f7f7f5' }));
+    cm.rotation.x = Math.PI / 2; cm.position.y = S.suspH;
     cg.add(cm);
+    // lem otvoru v podhľade (do stropnej dosky)
+    ceilHoles.forEach(h => {
+      const lm = Mt.wall, t = 0.02, hh = S.ceilingH - S.suspH;
+      [[h.x0, h.z0, h.x1 - h.x0, t], [h.x0, h.z1 - t, h.x1 - h.x0, t], [h.x0, h.z0, t, h.z1 - h.z0], [h.x1 - t, h.z0, t, h.z1 - h.z0]].forEach(([x, z, w, d]) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, d), lm);
+        m.position.set(x + w / 2, S.suspH + hh / 2, z + d / 2);
+        cg.add(m);
+      });
+    });
     const nx = Math.max(1, Math.round(W / 2.4)), nz = Math.max(1, Math.round(D / 2.4));
     const lights = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.58, 0.58), Mt.lightPanel, nx * nz);
     const tmp = new THREE.Object3D();
     let k = 0;
     for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-      tmp.position.set(b.x0 + (i + 0.5) * W / nx, S.suspH - 0.003, b.z0 + (j + 0.5) * D / nz);
+      const lx = b.x0 + (i + 0.5) * W / nx, lz = b.z0 + (j + 0.5) * D / nz;
+      if (ceilHoles.some(h => lx > h.x0 - 0.35 && lx < h.x1 + 0.35 && lz > h.z0 - 0.35 && lz < h.z1 + 0.35)) continue;
+      tmp.position.set(lx, S.suspH - 0.003, lz);
       tmp.rotation.set(Math.PI / 2, 0, 0); tmp.updateMatrix();
       lights.setMatrixAt(k++, tmp.matrix);
     }
+    lights.count = k;
     cg.add(lights);
+    // strecha nad najvyšším podlažím
+    if (!fl[f.index + 1]) {
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(sb.x1 - sb.x0, S.slab, sb.z1 - sb.z0), slabM);
+      roof.position.set(b.cx, S.ceilingH + S.slab / 2, b.cz);
+      roof.castShadow = true;
+      cg.add(roof);
+    }
     g.add(cg);
     ceilings.push(cg);
   }
+
+  // schodisko: rameno na ďalšie podlažie + zábradlie okolo otvoru zdola
+  flights.forEach(sf => buildFlight(g, f, sf));
+  below.forEach(sf => buildHoleRail(g, f, sf, !flights.length));
 
   // Miestnosti – podlaha podľa typu + popis
   f.rooms.forEach(r => {
@@ -316,6 +569,44 @@ function buildFloor(f, P, S) {
     p.dev = p.dev || { id: 'strip-' + (t.id ?? (p.x + '_' + p.z)), name: `Predlžovačka ${p.size}×`, kind: 'STRIP' };
     registerRot(m, f, p.dev);
   });
+}
+
+/** Rameno schodiska z podlažia f na ďalšie. */
+function buildFlight(g, f, sf) {
+  const sides = sf.openSides.map(sd => sf.flip ? 1 - sd : sd);
+  const m = MD.openStairs(sf.L, sf.W, sf.H, sf.n, sides);
+  m.position.set(sf.px, 0, sf.pz);
+  m.rotation.y = sf.rotY;
+  m.traverse(o => { if (o.isMesh) o.userData.device = { device: sf.d, floor: f }; });
+  g.add(m);
+  walkSurf.ramps.push({ sf, elev: f.elev });
+}
+
+/** Zábradlie okolo otvoru v podlahe (nad ramenom z nižšieho podlažia). */
+function buildHoleRail(g, f, sf, closeEnd) {
+  const grp = new THREE.Group();
+  grp.position.set(sf.px, 0, sf.pz);
+  grp.rotation.y = sf.rotY;
+  const len = sf.L - sf.Uh;
+  sf.openSides.forEach(sd => {
+    const ls = sf.flip ? 1 - sd : sd;
+    const r = MD.railRun(len, 0, { height: 1.0, rods: 4, postStep: 1.1 });
+    r.position.set(sf.Uh, 0, ls ? sf.W + 0.04 : -0.04);
+    grp.add(r);
+    const rr = frameRect(sf, sf.Uh, sf.L, sd ? sf.W + 0.02 : -0.06, sd ? sf.W + 0.06 : -0.02);
+    wallBoxes.push({ f, ...rr, y0: f.elev, y1: f.elev + 1.05 });
+  });
+  if (closeEnd) {
+    // na najvyššom podlaží (ďalšie rameno už nie je) uzavrieť aj koniec otvoru
+    const r = MD.railRun(sf.W + 0.12, 0, { height: 1.0, rods: 4, postStep: 1.1 });
+    r.rotation.y = -Math.PI / 2;
+    r.position.set(sf.Uh - 0.06, 0, -0.06);
+    grp.add(r);
+    const rr = frameRect(sf, sf.Uh - 0.09, sf.Uh - 0.03, -0.09, sf.W + 0.09);
+    wallBoxes.push({ f, ...rr, y0: f.elev, y1: f.elev + 1.05 });
+  }
+  grp.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+  g.add(grp);
 }
 
 function buildTray(g, x0, x1, z, S) {
@@ -373,7 +664,7 @@ function buildWalls(g, f, P, S) {
     g.add(mesh);
     if (st.editWalls) pickables.push(mesh);
     if (!ghost && y0 === 0) {
-      wallBoxes.push({ f, x0: x, x1: x + w, z0: z, z1: z + d });
+      wallBoxes.push({ f, x0: x, x1: x + w, z0: z, z1: z + d, y0: f.elev, y1: f.elev + H });
       // sokel na oboch stranách
       const horiz = w > d;
       [-1, 1].forEach(sd => {
@@ -572,7 +863,7 @@ function buildDevice(g, f, d, P, S) {
       else { const wm = wallMount(f, cx, cz); obj = place(MD.cardReader(t.color), wm.x, 1.1, wm.z, yaw(wm.nx, wm.nz)); }
       break;
     }
-    case 'STAIRS': obj = place(MD.stairs(d.w, d.d, d.w >= d.d, S.ceilingH), cx, 0, cz); break;
+    case 'STAIRS': break;   // kreslí sa samostatne (buildFlight)
     case 'WC': { const wm = wallMount(f, cx, cz); obj = place(MD.toilet(), wm.x + wm.nx * 0.3, 0, wm.z + wm.nz * 0.3, yaw(wm.nx, wm.nz)); break; }
     case 'EXIT': { const wm = wallMount(f, cx, cz); obj = place(MD.exitSign(), wm.x, 2.25, wm.z, yaw(wm.nx, wm.nz)); break; }
     case 'AC': { const wm = wallMount(f, cx, cz); obj = place(MD.acUnit(Math.min(Math.max(d.w, d.d), 1.0)), wm.x, 2.45, wm.z, yaw(wm.nx, wm.nz)); break; }
@@ -624,6 +915,7 @@ function rotateDevice(f, d, delta) {
   if (v) R[k] = v; else delete R[k];
   const dg = devGroups.get(k);
   if (dg) applyRot(dg, v);
+  renderer.shadowMap.needsUpdate = true;
   const o = $('rotVal');
   if (o) o.textContent = v + '°';
 }
@@ -819,8 +1111,8 @@ function buildCable(g, c, P) {
 function buildBackbone(P) {
   if (st.hidden.has('bb')) return;
   st.model.backbone.forEach(b => {
-    const showFrom = st.floor === 'all' || st.floor === b.from.index;
-    const showTo = st.floor === 'all' || st.floor === b.to.index;
+    const showFrom = st.view === 'walk' || st.floor === 'all' || st.floor === b.from.index;
+    const showTo = st.view === 'walk' || st.floor === 'all' || st.floor === b.to.index;
     if (!showFrom && !showTo) return;
     const mat = new THREE.MeshStandardMaterial({ color: b.color, emissive: b.color, emissiveIntensity: 0.3, transparent: true, opacity: 1 });
     const grp = new THREE.Group();
@@ -907,16 +1199,15 @@ function flyToBox(x, z, w, d, elev, y = 0.5) {
 // ---------- Chodenie ----------
 const keys = {};
 let prevView = 'orbit';
-function setView(v) {
+function setView(v, spawn = null) {
   if (v === 'walk') {
-    if (st.floor === 'all') { st.floor = 0; renderFloorTabs(); rebuildAll(); }
+    if (st.floor === 'all') st.floor = 0;
     prevView = st.view === 'walk' ? prevView : st.view;
     st.view = 'walk';
     orbit.enabled = false;
-    const f = st.model.floors[st.floor];
-    const b = floorBounds(f);
-    camera.position.set(b.x0 + 0.8, f.elev + 1.7, f.trunkZ);
-    camera.lookAt(b.x1, f.elev + 1.6, f.trunkZ);
+    renderFloorTabs();
+    rebuildAll();
+    placeWalker(spawn || { floor: st.floor });
     $('walkHint').hidden = false;
     $('crosshair').hidden = false;
     labelLayer.style.display = 'none';
@@ -924,8 +1215,10 @@ function setView(v) {
     updateCeilings();
   } else {
     if (walk.isLocked) walk.unlock();
+    const wasWalk = st.view === 'walk';
     st.view = v;
     orbit.enabled = true;
+    if (wasWalk) rebuildAll();
     applyXray();
     $('walkHint').hidden = true;
     $('crosshair').hidden = true;
@@ -955,32 +1248,137 @@ walk.addEventListener('lock', () => { $('walkHint').hidden = true; });
 const clock = new THREE.Clock();
 const vel = new THREE.Vector2();   // plynulý pohyb (x = dopredu, y = do strany)
 let bobT = 0;
+const EYE = 1.68, STEP = 0.45, BODY = 0.18;
+let feet = 0, feetSmooth = 0;      // výška chodidiel (lokálne v budove)
+
+/** Výšky plôch pod bodom: terén, podlahy (okrem otvorov), stupne schodiska. */
+function surfacesAt(x, z) {
+  const hs = [GROUND_Y];
+  walkSurf.floors.forEach(F => { if (inRect(F.b, x, z) && !F.holes.some(h => inRect(h, x, z))) hs.push(F.elev); });
+  walkSurf.ramps.forEach(R => {
+    const sf = R.sf, { u, v } = toUV(sf, x, z);
+    // výška stupňa pod chodidlom (kamera stúpa plynulo – vyhladzuje sa v updateWalk)
+    if (u >= 0 && u <= sf.L && v >= 0.02 && v <= sf.W - 0.02) hs.push(R.elev + Math.min(sf.H, (Math.floor(u / (sf.L / (sf.n - 1))) + 1) * sf.rise));
+  });
+  return hs;
+}
+function wallHit(x, z, y) {
+  return wallBoxes.some(w => x > w.x0 - BODY && x < w.x1 + BODY && z > w.z0 - BODY && z < w.z1 + BODY && w.y1 > y + 0.12 && w.y0 < y + 1.8);
+}
+/** Kam sa dá stúpiť: vráti novú výšku chodidiel alebo null (stena, zábradlie, priveľký schod, hlava). */
+function standAt(x, z, from, ignoreWalls = false) {
+  const hs = surfacesAt(x, z);
+  let best = -Infinity;
+  hs.forEach(h => { if (h <= from + STEP && h > best) best = h; });
+  if (best === -Infinity || best < from - STEP) return null;
+  if (hs.some(h => h > best + STEP && h < best + 1.9)) return null;
+  if (!ignoreWalls && wallHit(x, z, best)) return null;
+  return best;
+}
+function floorIndexAt(y) {
+  let k = 0;
+  st.model.floors.forEach((f, i) => { if (f.elev <= y + 0.6) k = i; });
+  return k;
+}
 function updateWalk(dt) {
-  if (!walk.isLocked) { vel.set(0, 0); return; }
-  const max = keys.ShiftLeft || keys.ShiftRight ? 4.0 : 1.9;
-  const want = new THREE.Vector2(
-    ((keys.KeyW || keys.ArrowUp) ? 1 : 0) - ((keys.KeyS || keys.ArrowDown) ? 1 : 0),
-    ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0));
-  if (want.lengthSq() > 0) want.normalize().multiplyScalar(max);
-  vel.lerp(want, 1 - Math.exp(-dt * 9));
-  const f0 = st.model.floors[st.floor];
-  const hit = (x, z) => wallBoxes.some(w => w.f === f0 && x > w.x0 - 0.22 && x < w.x1 + 0.22 && z > w.z0 - 0.22 && z < w.z1 + 0.22);
+  if (!walk.isLocked) vel.set(0, 0);
+  else {
+    const max = keys.ShiftLeft || keys.ShiftRight ? 4.0 : 1.9;
+    const want = new THREE.Vector2(
+      ((keys.KeyW || keys.ArrowUp) ? 1 : 0) - ((keys.KeyS || keys.ArrowDown) ? 1 : 0),
+      ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0));
+    if (want.lengthSq() > 0) want.normalize().multiplyScalar(max);
+    vel.lerp(want, 1 - Math.exp(-dt * 9));
+  }
   const prev = camera.position.clone();
   walk.moveForward(vel.x * dt);
   walk.moveRight(vel.y * dt);
-  if (hit(camera.position.x, camera.position.z) && !hit(prev.x, prev.z)) {
-    // kĺzanie po stene: skúsime pohyb len v jednej osi
-    const nx = camera.position.x, nz = camera.position.z;
-    if (!hit(nx, prev.z)) camera.position.set(nx, camera.position.y, prev.z);
-    else if (!hit(prev.x, nz)) camera.position.set(prev.x, camera.position.y, nz);
-    else camera.position.copy(prev);
+  const nx = camera.position.x, nz = camera.position.z;
+  if (nx !== prev.x || nz !== prev.z) {
+    // kĺzanie po stene: celý krok, inak len v jednej osi
+    let y = standAt(nx, nz, feet), px = nx, pz = nz;
+    if (y === null) { y = standAt(nx, prev.z, feet); px = nx; pz = prev.z; }
+    if (y === null) { y = standAt(prev.x, nz, feet); px = prev.x; pz = nz; }
+    // ak človek už stojí v stene (napr. po teleporte), nech sa z nej vie vymaniť
+    if (y === null && wallHit(prev.x, prev.z, feet)) { y = standAt(nx, nz, feet, true); px = nx; pz = nz; }
+    if (y === null) { px = prev.x; pz = prev.z; y = feet; }
+    camera.position.x = px; camera.position.z = pz;
+    feet = y;
   }
-  const b = floorBounds(f0);
-  camera.position.x = Math.min(Math.max(camera.position.x, b.x0 - 1), b.x1 + 1);
-  camera.position.z = Math.min(Math.max(camera.position.z, b.z0 - 1), b.z1 + 1);
+  const e = site.ext, o = site.off[st.bi];
+  if (e) {
+    camera.position.x = Math.min(Math.max(camera.position.x, e.x0 + 2 - o.x), e.x1 - 2 - o.x);
+    camera.position.z = Math.min(Math.max(camera.position.z, e.z0 + 2 - o.z), e.z1 - 2 - o.z);
+  }
+  feetSmooth += (feet - feetSmooth) * (1 - Math.exp(-dt * 12));
   const sp = vel.length();
   bobT += dt * sp * 4.2;
-  camera.position.y = f0.elev + 1.68 + Math.sin(bobT) * 0.018 * Math.min(1, sp / 1.9);
+  camera.position.y = feetSmooth + EYE + Math.sin(bobT) * 0.018 * Math.min(1, sp / 1.9);
+  // podlažie sa prepne samo
+  const k = floorIndexAt(feet);
+  if (k !== st.floor) {
+    st.floor = k;
+    st.sel = null;
+    renderFloorTabs(); updateHud(); renderRoomList(); renderBottom(); renderDetail();
+  }
+  updateFloorVis();
+  // prechod do inej budovy (podľa toho, ktorej je človek bližšie)
+  checkBuildingSwitch();
+}
+
+function boxDist(b, x, z) {
+  const dx = Math.max(b.x0 - x, 0, x - b.x1), dz = Math.max(b.z0 - z, 0, z - b.z1);
+  return Math.hypot(dx, dz);
+}
+function checkBuildingSwitch() {
+  if (st.models.length < 2) return;
+  const w = toWorld(st.bi, camera.position.x, camera.position.z);
+  const dCur = boxDist(site.boxes[st.bi], camera.position.x, camera.position.z);
+  let best = st.bi, bestD = dCur;
+  st.models.forEach((m, i) => {
+    if (i === st.bi) return;
+    const d = boxDist(site.boxes[i], w.x - site.off[i].x, w.z - site.off[i].z);
+    if (d + 3 < bestD) { best = i; bestD = d; }
+  });
+  if (best !== st.bi) switchBuilding(best, true);
+}
+/** Zmena detailne kreslenej budovy; pri chodení sa kamera posunie tak, aby zostala na tom istom mieste. */
+function switchBuilding(i, keepWalker = false) {
+  const o0 = site.off[st.bi], o1 = site.off[i];
+  st.bi = i;
+  st.model = st.models[i];
+  st.sel = null;
+  if (keepWalker) {
+    camera.position.x += o0.x - o1.x; camera.position.z += o0.z - o1.z;
+    st.floor = 0;
+  } else if (st.floor !== 'all') st.floor = Math.min(st.floor, st.model.floors.length - 1);
+  renderBuildingTabs(); renderFloorTabs();
+  rebuildAll(!keepWalker);
+}
+
+/** Postaví chodca: na podlaží (pri schodisku), v hale pri vchode, alebo pred budovou. */
+function placeWalker({ floor = 0, out = false } = {}) {
+  const m = st.model, f = m.floors[floor];
+  const dr = site.doors[st.bi];
+  let x, z, lx, lz, y = f.elev;
+  if (out) {
+    x = dr.x + dr.nx * 9; z = dr.z + dr.nz * 9; lx = dr.x; lz = dr.z; y = GROUND_Y;
+  } else if (floor === 0 || !stairsOf(m.floors[floor - 1]).length) {
+    x = dr.x - dr.nx * 1.4; z = dr.z - dr.nz * 1.4; lx = x - dr.nx; lz = z - dr.nz;
+  } else {
+    // vedľa výstupu zo schodiska, pohľad späť na schody
+    const sf = stairsOf(m.floors[floor - 1])[0];
+    const r = frameRect(sf, sf.L + 0.9, sf.L + 0.9, sf.W / 2, sf.W / 2);
+    const back = frameRect(sf, sf.L - 3, sf.L - 3, sf.W / 2, sf.W / 2);
+    x = r.x0; z = r.z0; lx = back.x0; lz = back.z0;
+    if (standAt(x, z, y) === null) { const r2 = frameRect(sf, sf.L + 0.5, sf.L + 0.5, sf.W + 0.4, sf.W + 0.4); x = r2.x0; z = r2.z0; }
+  }
+  feet = feetSmooth = y;
+  st.floor = floor;
+  camera.position.set(x, y + EYE, z);
+  camera.lookAt(lx, y + EYE - (out ? 0 : 0.15), lz);
+  updateFloorVis(true);
+  renderFloorTabs(); updateHud();
 }
 
 // ---------- Výber myšou ----------
@@ -1045,14 +1443,32 @@ function focusSel() {
 }
 
 // ---------- UI: podlažia ----------
+function renderBuildingTabs() {
+  const box = $('buildingTabs');
+  if (!box) return;
+  box.innerHTML = '';
+  st.models.forEach((m, i) => {
+    const b = document.createElement('button');
+    b.className = 'tab-btn' + (st.bi === i ? ' active' : '');
+    b.textContent = m.name;
+    b.onclick = () => {
+      if (i === st.bi) return;
+      if (st.view === 'walk') { teleport(i, 0); return; }
+      switchBuilding(i);
+    };
+    box.appendChild(b);
+  });
+}
+
 function renderFloorTabs() {
+  renderBuildingTabs();
   const box = $('floorTabs');
   box.innerHTML = '';
   st.model.floors.forEach((f, i) => {
     const b = document.createElement('button');
     b.className = 'tab-btn' + (st.floor === i ? ' active' : '');
     b.textContent = f.name;
-    b.onclick = () => { st.floor = i; st.sel = null; renderFloorTabs(); if (st.view === 'walk') setView('walk'); rebuildAll(true); };
+    b.onclick = () => { st.floor = i; st.sel = null; if (st.view === 'walk') { setView('walk', { floor: i }); return; } renderFloorTabs(); rebuildAll(true); };
     box.appendChild(b);
   });
   const all = document.createElement('button');
@@ -1214,7 +1630,7 @@ function summaryCard() {
   const warn = cs.filter(c => !c.ok).length;
   const longest = cs.reduce((m, c) => Math.max(m, c.length), 0);
   const proposed = fs.filter(f => f.rack.proposed);
-  return `<div class="card"><h3>${st.floor === 'all' ? 'Celá budova' : esc(fs[0].name)}</h3>
+  return `<div class="card"><h3>${esc(st.model.name || '')} · ${st.floor === 'all' ? 'Celá budova' : esc(fs[0].name)}</h3>
     <div class="kv">
       <span>Káble</span><span>${cs.length} ks</span>
       <span>Spolu</span><span>${cs.reduce((a, c) => a + c.length, 0).toFixed(0)} m Cat6</span>
@@ -1460,7 +1876,7 @@ $('legendClose').onclick = () => $('legendDlg').close();
 function updateHud() {
   const names = { orbit: 'Prehľad', top: 'Zhora', rack: 'Rack', walk: 'Chodenie' };
   const fl = st.floor === 'all' ? 'Celá budova' : st.model.floors[st.floor].name;
-  $('hud').textContent = `${fl} · ${names[st.view]}`;
+  $('hud').textContent = `${st.model.name || ''} · ${fl} · ${names[st.view]}`;
 }
 
 // ---------- Import / export ----------
@@ -1486,11 +1902,36 @@ $('exportJsonBtn').onclick = () => {
 };
 $('exportCsvBtn').onclick = () => {
   const rows = [['Podlazie', 'Zariadenie', 'Typ', 'Miestnost', 'Zasuvka', 'Patch panel', 'Port PP', 'Switch', 'Port switcha', 'VLAN', 'Vedenie', 'Kabel', 'Dlzka (m)']];
-  st.model.cables.forEach(c => rows.push([c.floor.name, c.device.label, NET_TYPES[c.type].label, c.device.room ? c.device.room.name : '', c.outlet.id, c.pp, c.ppPort, c.sw, c.swPort, c.vlan, c.mode, c.cat, c.length.toFixed(1).replace('.', ',')]));
-  st.model.floors.forEach(f => f.rack.links.forEach(l => rows.push([f.name, l.from.label, 'Uplink (' + l.medium + ')', 'Rack ' + f.rack.code, '', l.to.label, l.toPort, l.from.label, l.fromPort, '', l.remote ? 'optika → ' + l.remote : 'v racku', l.remote ? 'OM3' : 'patch Cat6', ''])));
-  st.model.backbone.forEach(b => rows.push([b.from.name, 'ODF' + b.from.code, 'Páteř optika', '', '', '', '', 'CORE', 'Gi1/1/' + b.from.code, '', 'stúpačka', b.cat, String(b.length)]));
+  st.models.forEach(M => {
+  const bn = st.models.length > 1 ? M.name + ' – ' : '';
+  M.cables.forEach(c => rows.push([bn + c.floor.name, c.device.label, NET_TYPES[c.type].label, c.device.room ? c.device.room.name : '', c.outlet.id, c.pp, c.ppPort, c.sw, c.swPort, c.vlan, c.mode, c.cat, c.length.toFixed(1).replace('.', ',')]));
+  M.floors.forEach(f => f.rack.links.forEach(l => rows.push([bn + f.name, l.from.label, 'Uplink (' + l.medium + ')', 'Rack ' + f.rack.code, '', l.to.label, l.toPort, l.from.label, l.fromPort, '', l.remote ? 'optika → ' + l.remote : 'v racku', l.remote ? 'OM3' : 'patch Cat6', ''])));
+  M.backbone.forEach(b => rows.push([bn + b.from.name, 'ODF' + b.from.code, 'Páteř optika', '', '', '', '', 'CORE', 'Gi1/1/' + b.from.code, '', 'stúpačka', b.cat, String(b.length)]));
+  });
   download('porty_packet_tracer.csv', '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n'), 'text/csv');
 };
+
+// ---------- Teleport (rýchla prehliadka) ----------
+function teleport(bi, floor) {
+  if (bi !== st.bi) {
+    st.bi = bi; st.model = st.models[bi]; st.sel = null;
+  }
+  const out = floor === 'out';
+  st.floor = out ? 0 : floor;
+  setView('walk', { floor: st.floor, out });
+}
+function renderTeleportMenu() {
+  const el = $('tpMenu');
+  el.innerHTML = st.models.map((m, i) => `<div class="tp-group"><div class="tp-title">${esc(m.name)}</div>
+    <button data-b="${i}" data-f="out">🌳 Pred vchodom</button>
+    ${m.floors.map((f, k) => `<button data-b="${i}" data-f="${k}">${k === 0 ? '🚪' : '🪜'} ${esc(f.name)}</button>`).join('')}</div>`).join('');
+  el.querySelectorAll('button').forEach(b => b.onclick = () => {
+    el.hidden = true;
+    teleport(+b.dataset.b, b.dataset.f === 'out' ? 'out' : +b.dataset.f);
+  });
+}
+$('tpBtn').onclick = e => { e.stopPropagation(); renderTeleportMenu(); $('tpMenu').hidden = !$('tpMenu').hidden; };
+document.addEventListener('click', e => { if (!e.target.closest('.tp-wrap')) $('tpMenu').hidden = true; });
 
 // ---------- Téma ----------
 const themeBtn = $('themeToggleBtn');
@@ -1566,4 +2007,4 @@ animate();
 loadInitial();
 
 // pre ladenie v konzole
-window.__cad3d = { st, camera, orbit, setView, select, frameView, rebuildAll };
+window.__cad3d = { st, camera, orbit, setView, select, frameView, rebuildAll, teleport, keys, walk, get feet() { return feet; }, site: () => site, standAt, sim: (sec, dt = 1 / 60) => { for (let t = 0; t < sec; t += dt) updateWalk(dt); } };

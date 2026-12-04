@@ -85,7 +85,7 @@ function overlap(a, b) {
 }
 
 /** Nájde vodorovnú líniu (chodbu), cez ktorú prechádza najmenej miestností – tam pôjde hlavný žľab. */
-function findTrunkZ(rooms) {
+function findTrunkZ(rooms, blocks = []) {
   if (!rooms.length) return 0;
   const zMin = Math.min(...rooms.map(r => r.z)), zMax = Math.max(...rooms.map(r => r.z + r.d));
   const mid = (zMin + zMax) / 2;
@@ -93,6 +93,8 @@ function findTrunkZ(rooms) {
   for (let z = zMin + 0.5; z <= zMax - 0.5; z += 0.05) {
     let covered = 0;
     rooms.forEach(r => { if (z > r.z + 0.02 && z < r.z + r.d - 0.02) covered += r.w; });
+    // žľab nesmie ísť ponad schodisko (otvor v strope)
+    blocks.forEach(b => { if (z > b.z0 - 0.22 && z < b.z1 + 0.22) covered += 1000; });
     const score = covered * 10 + Math.abs(z - mid) * 0.1;
     if (score < bestScore) { bestScore = score; best = z; }
   }
@@ -184,7 +186,9 @@ export function buildModel(building, cablingIn = {}) {
     const rooms = (f.rooms || []).map(r => ({ ...rectOf(r), name: r.name, color: r.color || '#94a3b8', id: r.id }));
     const devices = (f.devices || []).map(d => ({ ...rectOf(d), id: d.id, name: d.name, kind: classify(d.name), src: d }));
     const walls = rooms.length ? buildWallPieces(rooms, (cablingIn.walls || {})[f.id] || {}) : [];
-    return { id: f.id, name: f.name, index: i, code: String(i), elev: i * floorStep, rooms, devices, walls, trunkZ: findTrunkZ(rooms) };
+    // schodisko (pozdĺž X) – šírka v 3D aspoň 0,85 m od steny
+    const blocks = devices.filter(d => d.kind === 'STAIRS' && d.w >= d.d).map(d => ({ z0: d.z, z1: d.z + Math.max(d.d, 0.91) }));
+    return { id: f.id, name: f.name, index: i, code: String(i), elev: i * floorStep, rooms, devices, walls, trunkZ: findTrunkZ(rooms, blocks) };
   });
 
   // --- Racky: hlavný (MDF) a podlažné (IDF)

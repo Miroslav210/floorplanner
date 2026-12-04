@@ -26,6 +26,10 @@
 
     <div class="header-mid">
       <div class="nav-group">
+        <span class="tab-label" style="color: var(--accent-green);">Budova:</span>
+        <div class="tabs-container" id="buildingTabs"></div>
+      </div>
+      <div class="nav-group">
         <span class="tab-label" style="color: var(--accent-orange);">Podlažie:</span>
         <div class="tabs-container" id="floorTabs"></div>
       </div>
@@ -41,6 +45,10 @@
     </div>
 
     <div class="header-right">
+      <div class="tp-wrap">
+        <button class="primary" id="tpBtn" title="Rýchla prehliadka: skok do budovy a na podlažie">📍 Teleport</button>
+        <div class="tp-menu" id="tpMenu" hidden></div>
+      </div>
       <label class="chk" title="Priehľadné steny"><input type="checkbox" id="xrayToggle" /> Röntgen</label>
       <button class="secondary" id="editWallsBtn" title="Klikni na stenu: zmizne / vráti sa. Červené = odstránené steny.">🧱 Steny</button>
       <button class="secondary" id="legendBtn">📖 Legenda</button>
@@ -60,7 +68,7 @@
       <div class="viewport3d" id="viewport3d">
         <div class="hud" id="hud"></div>
         <div class="walk-hint" id="walkHint" hidden>
-          <b>Chodenie</b> – klikni do scény · <b>WASD</b> pohyb · <b>myš</b> rozhliadanie · <b>Shift</b> beh · <b>R</b> röntgen · <b>Q/E</b> otočiť vybrané · <b>Esc</b> koniec
+          <b>Chodenie</b> – klikni do scény · <b>WASD</b> pohyb · <b>myš</b> rozhliadanie · <b>Shift</b> beh · <b>R</b> röntgen · <b>Q/E</b> otočiť vybrané · po schodoch normálne hore/dole · <b>Esc</b> koniec
         </div>
         <div class="crosshair" id="crosshair" hidden></div>
         <div class="cable-legend" id="cableLegend"></div>
