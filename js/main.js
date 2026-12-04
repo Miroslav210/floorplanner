@@ -541,6 +541,16 @@ function setupCanvasEvents() {
       renderCanvasElements();
     }
 
+    if (isDraggingSelection || resizedDevice) {
+      const floor = getActiveFloor();
+      const moved = new Set(dragInitialPositions.filter(it => it.type === 'device').map(it => {
+        const d = floor && floor.devices.find(v => v.id === it.id);
+        return d && (d.x !== it.x || d.y !== it.y) ? d : null;
+      }).filter(Boolean));
+      if (resizedDevice) moved.add(resizedDevice);
+      moved.forEach(d => autoReaderSide(floor, d));
+      renderCanvasElements();
+    }
     isDraggingSelection = false;
     dragInitialPositions = [];
     resizedRoom = null;
@@ -722,6 +732,7 @@ function rotateSelected() {
         // otočenie o 90° v smere hodín: čítačka ide s dverami
         const next = { top: 'right', right: 'bottom', bottom: 'left', left: 'top' };
         dev.readerSide = next[readerSideOf(dev)];
+        autoReaderSide(getActiveFloor(), dev);
       }
     }
   });
@@ -768,4 +779,4 @@ function setupKeyboardShortcuts() {
       duplicateSelected();
     }
   });
-}
+}

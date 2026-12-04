@@ -72,6 +72,32 @@ export function classify(name = '') {
   return 'OTHER';
 }
 
+/** Dvere s čítačkou (BCU) z 2D: v 3D sú to normálne dvere + samostatná čítačka na stene vedľa nich. */
+export function isReaderDoor(d) {
+  const t = `${d.name || ''} ${d.model || ''}`.toLowerCase();
+  return d.model === 'Door-BCU' || d.model === 'Door2-BCU' || (/dvere|door/.test(t) && /[cč][ií]ta[cč]k|bcu/.test(t));
+}
+function classifyDevice(d) {
+  if (isReaderDoor(d)) return d.model === 'Door2-BCU' || /dvoj/i.test(d.name || '') ? 'DOOR2' : 'DOOR';
+  return classify(d.name);
+}
+/** Čítačka: na vonkajšej strane dverí (2D readerSide, inak strana mimo miestnosti), 15 cm od zárubne. */
+function readerOf(door, rooms) {
+  const horiz = door.w >= door.d;
+  const cx = door.x + door.w / 2, cz = door.z + door.d / 2;
+  const inRoom = (x, z) => rooms.some(r => x > r.x && x < r.x + r.w && z > r.z && z < r.z + r.d);
+  let side = door.src.readerSide;
+  if (horiz && side !== 'top' && side !== 'bottom') side = inRoom(cx, cz + 0.3) && !inRoom(cx, cz - 0.3) ? 'top' : 'bottom';
+  if (!horiz && side !== 'left' && side !== 'right') side = inRoom(cx + 0.3, cz) && !inRoom(cx - 0.3, cz) ? 'left' : 'right';
+  const dbl = /dvoj|Door2/i.test(`${door.name} ${door.src.model || ''}`);
+  const half = (dbl ? Math.max(1.6, horiz ? door.w : door.d) : 0.9) / 2 + 0.15;
+  const off = 0.06, s = 0.08;
+  const x = horiz ? cx + half : cx + (side === 'left' ? -off : off);
+  const z = horiz ? cz + (side === 'top' ? -off : off) : cz + half;
+  return { x: x - s / 2, z: z - s / 2, w: s, d: s, id: `${door.id}-bcu`, name: `Čítačka (BCU) – ${door.name}`, kind: 'ACS', src: { ...door.src, id: `${door.id}-bcu` }, readerFor: door,
+    nx: horiz ? 0 : (side === 'left' ? -1 : 1), nz: horiz ? (side === 'top' ? -1 : 1) : 0 };
+}
+
 const pad = (n, l) => String(n).padStart(l, '0');
 const m = v => v / 100;
 
@@ -265,7 +291,10 @@ export function buildModel(building, cablingIn = {}) {
 
   const floors = building.floors.map((f, i) => {
     const rooms = (f.rooms || []).map(r => ({ ...rectOf(r), name: r.name, color: r.color || '#94a3b8', id: r.id }));
-    const devices = (f.devices || []).map(d => ({ ...rectOf(d), id: d.id, name: d.name, kind: classify(d.name), src: d }));
+    const devices = (f.devices || []).flatMap(d => {
+      const dev = { ...rectOf(d), id: d.id, name: d.name, kind: classifyDevice(d), src: d };
+      return isReaderDoor(d) ? [dev, readerOf(dev, (f.rooms || []).map(rectOf))] : [dev];
+    });
     const walls = rooms.length ? buildWallPieces(rooms, (cablingIn.walls || {})[f.id] || {}) : [];
     // schodisko (pozdĺž X) – šírka v 3D aspoň 0,85 m od steny
     const blocks = devices.filter(d => d.kind === 'STAIRS' && d.w >= d.d).map(d => ({ z0: d.z, z1: d.z + Math.max(d.d, 0.91) }));

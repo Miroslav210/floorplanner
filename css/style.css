@@ -784,10 +784,11 @@ footer {
   pointer-events: none;
   z-index: 6;
 }
-.door-reader-badge.side-bottom { top: calc(100% + 3px); right: 2px; }
-.door-reader-badge.side-top { bottom: calc(100% + 3px); right: 2px; }
-.door-reader-badge.side-right { left: calc(100% + 3px); top: 2px; }
-.door-reader-badge.side-left { right: calc(100% + 3px); top: 2px; }
+/* čítačka je na stene hneď vedľa zárubne (na strane kľučky), na vonkajšej strane steny – ako v 3D */
+.door-reader-badge.side-bottom { left: calc(100% + 3px); top: 50%; }
+.door-reader-badge.side-top { left: calc(100% + 3px); bottom: 50%; }
+.door-reader-badge.side-right { top: calc(100% + 3px); left: 50%; }
+.door-reader-badge.side-left { top: calc(100% + 3px); right: 50%; }
 
 /* Panel „Vybraný prvok“ */
 .sel-hint { font-size: 10px; color: var(--text-muted); line-height: 1.35; }

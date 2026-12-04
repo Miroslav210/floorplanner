@@ -63,6 +63,16 @@ function readerSideOf(d) {
   return (d.w || 40) >= (d.h || 40) ? 'bottom' : 'right';
 }
 
+// Po presune/otočení: čítačka ide na stranu mimo miestnosti (do chodby), ak sa to dá jednoznačne určiť
+function autoReaderSide(floor, d) {
+  if (!floor || !isReaderDoor(d)) return;
+  const w = d.w || 40, h = d.h || 40, cx = d.x + w / 2, cy = d.y + h / 2, o = 30;
+  const inRoom = (x, y) => (floor.rooms || []).some(r => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h);
+  const [a, b] = w >= h ? [['top', cx, cy - o], ['bottom', cx, cy + o]] : [['left', cx - o, cy], ['right', cx + o, cy]];
+  const ia = inRoom(a[1], a[2]), ib = inRoom(b[1], b[2]);
+  if (ia !== ib) d.readerSide = ia ? b[0] : a[0];
+}
+
 function createReaderBadge(d) {
   const side = readerSideOf(d);
   const badge = document.createElement('div');
@@ -399,4 +409,4 @@ function updateFooterAndSize() {
   if (sCount) sCount.innerText = `Vybrané: ${appState.selectedIds.length}`;
   if (sizeDisplay) sizeDisplay.innerText = `Plocha: ${appState.canvasWidthMeter}m × ${appState.canvasHeightMeter}m`;
   renderSelectionPanel();
-}
+}

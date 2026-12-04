@@ -819,6 +819,7 @@ function buildDevice(g, f, d, P, S) {
     }
     case 'ACS': {
       if (/turniket/i.test(d.name)) obj = place(MD.turnstile(Math.max(d.w, d.d)), cx, 0, cz, d.w >= d.d ? Math.PI / 2 : 0);
+      else if (d.readerFor) obj = place(MD.cardReader(t.color), cx, 1.1, cz, yaw(d.nx, d.nz));   // pri dverách, vonkajšia strana
       else { const wm = wallMount(f, cx, cz); obj = place(MD.cardReader(t.color), wm.x, 1.1, wm.z, yaw(wm.nx, wm.nz)); }
       break;
     }
