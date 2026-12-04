@@ -98,7 +98,7 @@ export function stairFrame(allRooms, d, H, S) {
   const wallAt = (rooms, c) => rooms.some(r => alongX
     ? (Math.abs(r.z - c) < 0.08 || Math.abs(r.z + r.d - c) < 0.08) && r.x < d.x + d.w - 0.1 && r.x + r.w > d.x + 0.1
     : (Math.abs(r.x - c) < 0.08 || Math.abs(r.x + r.w - c) < 0.08) && r.z < d.z + d.d - 0.1 && r.z + r.d > d.z + 0.1);
-  const W = Math.max(Wd, 0.85);
+  const W = Math.max(Wd - 0.06, 0.85);
   const wLo = wallAt(allRooms, lo), wHi = !wLo && wallAt(allRooms, lo + Wd);
   const v0 = wLo ? lo + 0.06 : wHi ? lo + Wd - 0.06 - W : lo + Wd / 2 - W / 2;
   const rot = (((d.src && d.src.rotation) || 0) % 360 + 360) % 360;
