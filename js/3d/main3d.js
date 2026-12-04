@@ -609,7 +609,7 @@ function doorSpan(d, axis) {
 }
 
 function buildWalls(g, f, P, S) {
-  const doors = f.devices.filter(d => d.kind === 'DOOR' || d.kind === 'DOOR2');
+  const doors = f.devices.filter(d => d.kind === 'DOOR' || d.kind === 'DOOR2' || d.kind === 'EXIT');   // núdzový východ = dvere v obvodovej stene
   const T = 0.1, H = S.ceilingH, DH = 2.1;
   const Mt = MD.mats();
   const wallMats = [Mt.wall, Mt.wall, Mt.wallCap, Mt.wall, Mt.wall, Mt.wall];

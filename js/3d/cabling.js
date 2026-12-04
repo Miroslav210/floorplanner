@@ -280,6 +280,27 @@ function buildWallPieces(rooms, overrides = {}) {
       pieces.set(key, { key, axis: e.axis, c: e.c, a, b, auto, why, rooms: [e.r.name, other && other.r.name].filter(Boolean) });
     }
   });
+  // obvodová stena tam, kde na obvode nie je stena žiadnej miestnosti (konce chodieb, uličky)
+  const median = v => v.sort((p, q) => p - q)[Math.floor(v.length / 2)];
+  const zN = median(rooms.filter(r => r.z < z0 + 0.6).map(r => r.z));
+  const zS = median(rooms.filter(r => r.z + r.d > z1 - 0.6).map(r => r.z + r.d));
+  const perim = (axis, c, lo, hi) => {
+    // pokryté: hrany miestností na tejto línii + miestnosti, ktoré cez líniu prečnievajú
+    const cov = all.filter(e => e.axis === axis && Math.abs(e.c - c) < 0.03).map(e => [e.a, e.b])
+      .concat(rooms.filter(r => axis === 'x' ? r.z < c - 0.01 && r.z + r.d > c + 0.01 : r.x < c - 0.01 && r.x + r.w > c + 0.01)
+        .map(r => axis === 'x' ? [r.x, r.x + r.w] : [r.z, r.z + r.d]))
+      .sort((p, q) => p[0] - q[0]);
+    let cur = lo;
+    const gap = (a, b) => {
+      if (b - a < 0.05) return;
+      const key = `${axis}|${rnd(c)}|${rnd(a)}|${rnd(b)}`;
+      pieces.set(key, { key, axis, c, a, b, auto: true, why: 'obvodová stena', rooms: [], perimeter: true });
+    };
+    cov.forEach(([a, b]) => { if (a > cur) gap(cur, a); cur = Math.max(cur, b); });
+    gap(cur, hi);
+  };
+  perim('z', x0, zN, zS); perim('z', x1, zN, zS);
+  perim('x', zN, x0, x1); perim('x', zS, x0, x1);
   return [...pieces.values()].map(p => ({ ...p, edited: p.key in overrides, keep: p.key in overrides ? !!overrides[p.key] : p.auto }));
 }
 
