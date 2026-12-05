@@ -70,10 +70,11 @@
 #plan .rack rect { fill: var(--rack-fill); stroke: var(--rk-frame); stroke-width: 1.2; vector-effect: non-scaling-stroke; cursor: pointer; }
 #plan .rack.active rect { stroke: #facc15; stroke-width: 3; }
 #plan .riser rect { fill: #fde68a; stroke: #b45309; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-#plan .riser.fiber-in rect { fill: #fef08a; stroke: #ca8a04; }
+#plan .riser.isp-in rect { fill: #fef08a; stroke: #ca8a04; }
 #plan .riser-label { fill: #b45309; font-size: 20px; font-weight: 700; paint-order: stroke; stroke: var(--plan-bg); stroke-width: 5px; }
-#plan .fiber { fill: none; stroke: #eab308; stroke-width: 4; stroke-dasharray: 10 5; vector-effect: non-scaling-stroke; }
-#plan .fiber-label { fill: #a16207; font-size: 20px; font-weight: 700; paint-order: stroke; stroke: var(--plan-bg); stroke-width: 5px; }
+#plan .wan-label.sub { fill: #15803d; font-size: 18px; }
+#plan .wan { fill: none; stroke: #eab308; stroke-width: 4; stroke-dasharray: 10 5; vector-effect: non-scaling-stroke; }
+#plan .wan-label { fill: #a16207; font-size: 20px; font-weight: 700; paint-order: stroke; stroke: var(--plan-bg); stroke-width: 5px; }
 #plan .sel-label { fill: var(--text-main); font-size: 22px; font-weight: 800; paint-order: stroke; stroke: var(--plan-bg); stroke-width: 6px; }
 
 .plan-legend, .plan-stats, .plan-hint {

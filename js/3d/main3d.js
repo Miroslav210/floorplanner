@@ -178,8 +178,8 @@ function recompute() {
   computeSite();
 }
 
-// ---------- Areál: rozmiestnenie budov na pozemku ----------
-const SITE_GAP = 60;      // vzdialenosť budov (m) – rovnaká ako na stránke Kabeláž
+// ---------- Pozemok: každá pobočka je na inej adrese (A Petržalka, B Ružinov) ----------
+// Budovy nestoja vedľa seba – každá má vlastný pozemok s ulicou, prepína sa tlačidlom / teleportom.
 const GROUND_Y = -0.12;   // terén je tesne pod podlahou prízemia
 let site = { off: [{ x: 0, z: 0 }], boxes: [], doors: [] };
 function buildingBox(m) {
@@ -197,12 +197,7 @@ function mainDoor(m, box) {
 }
 function computeSite() {
   const boxes = st.models.map(buildingBox);
-  const off = [];
-  boxes.forEach((b, i) => {
-    if (!i) { off.push({ x: 0, z: 0 }); return; }
-    const p = boxes[i - 1], po = off[i - 1];
-    off.push({ x: po.x + p.x1 + SITE_GAP - b.x0, z: po.z + p.z1 - b.z1 });
-  });
+  const off = boxes.map(() => ({ x: 0, z: 0 }));
   site = { off, boxes, doors: st.models.map((m, i) => mainDoor(m, boxes[i])) };
 }
 /** bod v súradniciach budovy i → svet (budova 0 má posun 0) */
@@ -305,10 +300,14 @@ function updateFloorVis(force = false) {
 // ---------- Okolie: tráva, chodníky, ostatné budovy ----------
 function buildSite(P) {
   const sg = new THREE.Group();
-  sg.position.set(-site.off[st.bi].x, 0, -site.off[st.bi].z);
   root.add(sg);
-  const W = site.boxes.map((b, i) => ({ x0: b.x0 + site.off[i].x, x1: b.x1 + site.off[i].x, z0: b.z0 + site.off[i].z, z1: b.z1 + site.off[i].z }));
-  const ext = { x0: Math.min(...W.map(b => b.x0)) - 45, x1: Math.max(...W.map(b => b.x1)) + 45, z0: Math.min(...W.map(b => b.z0)) - 40, z1: Math.max(...W.map(b => b.z1)) + 40 };
+  const W = site.boxes[st.bi];
+  const dr = site.doors[st.bi];
+  // ulica pred hlavným vchodom: normála dverí určuje smer
+  const OUT = 7, SW = 2.2, RW = 7;           // chodník k ulici, chodník pri ulici, šírka cesty
+  const ext = { x0: W.x0 - 18, x1: W.x1 + 18, z0: W.z0 - 18, z1: W.z1 + 18 };
+  if (dr.nz > 0) ext.z1 = W.z1 + OUT + SW + RW + 6; else if (dr.nz < 0) ext.z0 = W.z0 - OUT - SW - RW - 6;
+  else if (dr.nx > 0) ext.x1 = W.x1 + OUT + SW + RW + 6; else ext.x0 = W.x0 - OUT - SW - RW - 6;
   site.ext = ext;
   // tráva
   const gt = MD.grassTexture().clone(); gt.needsUpdate = true;
@@ -318,58 +317,82 @@ function buildSite(P) {
   grass.position.set((ext.x0 + ext.x1) / 2, GROUND_Y - 0.01, (ext.z0 + ext.z1) / 2);
   grass.receiveShadow = true;
   sg.add(grass);
-  // chodníky: od hlavného vchodu von a medzi budovami
   const pm = new THREE.MeshStandardMaterial({ map: MD.pavingTexture(), color: isDark() ? '#8d8a85' : '#ffffff', roughness: 0.9 });
-  const pave = (x0, z0, x1, z1) => {
+  const box = (x0, z0, x1, z1, mat, y = GROUND_Y - 0.02, h = 0.04, tex = true) => {
     const w = Math.abs(x1 - x0), d = Math.abs(z1 - z0);
-    const t = pm.map.clone(); t.needsUpdate = true; t.repeat.set(w / 1.2, d / 1.2);
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), new THREE.MeshStandardMaterial({ map: t, color: pm.color, roughness: 0.9 }));
-    m.position.set((x0 + x1) / 2, GROUND_Y - 0.02, (z0 + z1) / 2);
+    let m2 = mat;
+    if (tex && mat.map) { const t = mat.map.clone(); t.needsUpdate = true; t.repeat.set(w / 1.2, d / 1.2); m2 = new THREE.MeshStandardMaterial({ map: t, color: mat.color, roughness: 0.9 }); }
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m2);
+    m.position.set((Math.min(x0, x1) + Math.max(x0, x1)) / 2, y, (Math.min(z0, z1) + Math.max(z0, z1)) / 2);
     m.receiveShadow = true;
     sg.add(m);
+    return m;
   };
-  const PW = 2.4, OUT = 6;
-  const ends = site.doors.map((d, i) => {
-    const p = toWorld(i, d.x, d.z);
-    const e = { x: p.x + d.nx * OUT, z: p.z + d.nz * OUT };
-    pave(Math.min(p.x, e.x) - (d.nx ? 0 : PW / 2), Math.min(p.z, e.z) - (d.nz ? 0 : PW / 2), Math.max(p.x, e.x) + (d.nx ? 0 : PW / 2), Math.max(p.z, e.z) + (d.nz ? 0 : PW / 2));
-    pave(p.x - 2.5, p.z - (d.nz ? 0 : 2.5), p.x + 2.5, p.z + (d.nz ? 2.5 * d.nz : 2.5));
-    return e;
-  });
-  for (let i = 1; i < ends.length; i++) {
-    const a = ends[i - 1], b = ends[i];
-    pave(Math.min(a.x, b.x) - PW / 2, a.z - PW / 2, Math.max(a.x, b.x) + PW / 2, a.z + PW / 2);
-    if (Math.abs(b.z - a.z) > 0.01) pave(b.x - PW / 2, Math.min(a.z, b.z) - PW / 2, b.x + PW / 2, Math.max(a.z, b.z) + PW / 2);
+  const pave = (x0, z0, x1, z1) => box(Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1), pm);
+  const PW = 2.4;
+  const p = { x: dr.x, z: dr.z };
+  const e = { x: p.x + dr.nx * OUT, z: p.z + dr.nz * OUT };
+  // chodník od vchodu k ulici + plocha pred vchodom
+  pave(p.x - (dr.nx ? 0 : PW / 2), p.z - (dr.nz ? 0 : PW / 2), e.x + (dr.nx ? 0 : PW / 2), e.z + (dr.nz ? 0 : PW / 2));
+  pave(p.x - 2.5, p.z - (dr.nz ? 0 : 2.5), p.x + 2.5, p.z + (dr.nz ? 2.5 * dr.nz : 2.5));
+  // chodník pozdĺž ulice a cesta (asfalt) cez celý pozemok
+  const asphalt = new THREE.MeshStandardMaterial({ color: isDark() ? '#2b2e33' : '#4b4f56', roughness: 0.95 });
+  const lineM = new THREE.MeshStandardMaterial({ color: '#e5e7eb', roughness: 0.6 });
+  const alongX = dr.nz !== 0, sgn = alongX ? Math.sign(dr.nz) : Math.sign(dr.nx);
+  const c0 = alongX ? e.z : e.x;                    // začiatok chodníka pri ulici
+  const sw0 = c0, sw1 = c0 + sgn * SW, r0 = sw1, r1 = sw1 + sgn * RW;
+  const lo = alongX ? ext.x0 : ext.z0, hi = alongX ? ext.x1 : ext.z1;
+  if (alongX) { pave(lo, sw0, hi, sw1); box(lo, Math.min(r0, r1), hi, Math.max(r0, r1), asphalt, GROUND_Y + 0.0, 0.04, false); }
+  else { pave(sw0, lo, sw1, hi); box(Math.min(r0, r1), lo, Math.max(r0, r1), hi, asphalt, GROUND_Y + 0.0, 0.04, false); }
+  // prerušovaná stredová čiara
+  const mid = (r0 + r1) / 2;
+  for (let t = lo + 1; t < hi - 3; t += 6) {
+    if (alongX) box(t, mid - 0.07, t + 3, mid + 0.07, lineM, GROUND_Y + 0.025, 0.01, false);
+    else box(mid - 0.07, t, mid + 0.07, t + 3, lineM, GROUND_Y + 0.025, 0.01, false);
   }
-  // pár stromov pozdĺž chodníka
-  if (ends.length > 1) {
-    const trunkM = new THREE.MeshStandardMaterial({ color: '#6b4a2b', roughness: 0.9 });
-    const leafM = new THREE.MeshStandardMaterial({ color: isDark() ? '#3f6b3a' : '#5d9450', roughness: 0.9, flatShading: true });
-    const a = ends[0], b = ends[ends.length - 1];
-    // len medzi budovami (nie pred fasádou)
-    const gx0 = Math.min(...W.map(q => q.x1)) + 4, gx1 = Math.max(...W.map(q => q.x0)) - 4;
-    const n = Math.max(2, Math.floor((gx1 - gx0) / 9));
-    const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.16, 2.4, 7), trunkM, n * 2);
-    const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.5, 1), leafM, n * 2);
-    const o = new THREE.Object3D();
-    let k = 0;
-    for (let i = 0; i < n; i++) for (const sd of [-1, 1]) {
-      const x = gx0 + i * (gx1 - gx0) / Math.max(1, n - 1), z = a.z + sd * 4.2;
-      o.position.set(x, GROUND_Y + 1.2, z); o.scale.set(1, 1, 1); o.updateMatrix(); trunks.setMatrixAt(k, o.matrix);
-      o.position.set(x, GROUND_Y + 3.1, z); o.scale.set(1, 1.15, 1); o.updateMatrix(); crowns.setMatrixAt(k, o.matrix);
-      k++;
-    }
-    trunks.castShadow = crowns.castShadow = true;
-    sg.add(trunks, crowns);
-  }
-  // ostatné budovy – len obal (výkon)
-  st.models.forEach((m, i) => {
-    if (i === st.bi) return;
-    const sh = buildShell(m, m.floors, P, site.doors[i]);
-    sh.position.set(site.off[i].x, 0, site.off[i].z);
-    sg.add(sh);
+  // stromy pozdĺž ulice (medzi chodníkom a budovou, nie pred vchodom)
+  const trunkM = new THREE.MeshStandardMaterial({ color: '#6b4a2b', roughness: 0.9 });
+  const leafM = new THREE.MeshStandardMaterial({ color: isDark() ? '#3f6b3a' : '#5d9450', roughness: 0.9, flatShading: true });
+  const pos = [];
+  const doorT = alongX ? p.x : p.z, rowC = c0 - sgn * 2.2;
+  for (let t = lo + 5; t < hi - 4; t += 8) if (Math.abs(t - doorT) > 4) pos.push(alongX ? [t, rowC] : [rowC, t]);
+  // pár stromov za budovou
+  const back = alongX ? (sgn > 0 ? W.z0 - 7 : W.z1 + 7) : (sgn > 0 ? W.x0 - 7 : W.x1 + 7);
+  for (let t = (alongX ? W.x0 : W.z0) + 3; t < (alongX ? W.x1 : W.z1) - 2; t += 9) pos.push(alongX ? [t, back] : [back, t]);
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.12, 0.16, 2.4, 7), trunkM, pos.length);
+  const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.5, 1), leafM, pos.length);
+  const o = new THREE.Object3D();
+  pos.forEach(([x, z], k) => {
+    o.position.set(x, GROUND_Y + 1.2, z); o.scale.set(1, 1, 1); o.updateMatrix(); trunks.setMatrixAt(k, o.matrix);
+    o.position.set(x, GROUND_Y + 3.1, z); o.scale.set(1, 1.15, 1); o.updateMatrix(); crowns.setMatrixAt(k, o.matrix);
   });
+  trunks.castShadow = crowns.castShadow = true;
+  sg.add(trunks, crowns);
+  // tabuľa s adresou pri chodníku
+  const name = st.model.name || '';
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 160;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#1e3a8a'; cx.fillRect(0, 0, 512, 160);
+  cx.strokeStyle = '#fff'; cx.lineWidth = 6; cx.strokeRect(8, 8, 496, 144);
+  cx.fillStyle = '#fff'; cx.textAlign = 'center';
+  const parts = name.split(/\s+–\s+/);
+  cx.font = 'bold 44px system-ui, sans-serif'; cx.fillText(parts[0] || name, 256, 66);
+  cx.font = '34px system-ui, sans-serif'; cx.fillText(parts[1] || '', 256, 122);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const signG = new THREE.Group();
+  const board = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.75, 0.06), [MD_plain('#1e3a8a'), MD_plain('#1e3a8a'), MD_plain('#1e3a8a'), MD_plain('#1e3a8a'), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 }), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6 })]);
+  board.position.y = 1.55; board.castShadow = true;
+  const postM = MD_plain('#6b7280');
+  [-1.05, 1.05].forEach(dx => { const pst = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.9, 8), postM); pst.position.set(dx, 0.95, 0); signG.add(pst); });
+  signG.add(board);
+  // vedľa chodníka k vchodu, čelom k ulici
+  const side = 3.2;
+  const sx = alongX ? p.x + side : c0 - sgn * 1.2, sz = alongX ? c0 - sgn * 1.2 : p.z + side;
+  signG.position.set(sx, GROUND_Y, sz);
+  signG.rotation.y = alongX ? (sgn > 0 ? 0 : Math.PI) : (sgn > 0 ? Math.PI / 2 : -Math.PI / 2);
+  sg.add(signG);
 }
+function MD_plain(c) { return new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }); }
 
 /** Jednoduchý obal budovy (fasáda s oknami, strecha) – pre budovu, v ktorej nie sme. */
 function buildShell(m, floors, P, door = null) {
@@ -1291,6 +1314,7 @@ function boxDist(b, x, z) {
   return Math.hypot(dx, dz);
 }
 function checkBuildingSwitch() {
+  return; // pobočky sú na rôznych adresách – chôdzou sa do druhej budovy nedá prejsť
   if (st.models.length < 2) return;
   const w = toWorld(st.bi, camera.position.x, camera.position.z);
   const dCur = boxDist(site.boxes[st.bi], camera.position.x, camera.position.z);

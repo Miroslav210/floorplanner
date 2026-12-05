@@ -129,7 +129,7 @@ function renderPlan() {
 
   // ostatné bloky – len obrys
   const gDev = el('g', { class: 'devs' }, svg);
-  f.devices.filter(d => !TYPES[d.kind] && !['RACK', 'RISER', 'FIBER_IN'].includes(d.kind)).forEach(d => {
+  f.devices.filter(d => !TYPES[d.kind] && !['RACK', 'RISER', 'ISP_IN'].includes(d.kind)).forEach(d => {
     el('rect', { x: d.x, y: d.y, width: d.w || 40, height: d.h || 40, rx: 4, class: 'dev-ghost' }, gDev);
   });
 
@@ -193,8 +193,8 @@ function renderPlan() {
     g.addEventListener('click', ev => { ev.stopPropagation(); st.rack = rk; renderRack(); renderPlan(); });
     const tt = el('title', {}, g); tt.textContent = d.name;
   });
-  f.devices.filter(d => d.kind === 'RISER' || d.kind === 'FIBER_IN').forEach(d => {
-    const g = el('g', { class: 'riser' + (d.kind === 'FIBER_IN' ? ' fiber-in' : '') }, gInfra);
+  f.devices.filter(d => d.kind === 'RISER' || d.kind === 'ISP_IN').forEach(d => {
+    const g = el('g', { class: 'riser' + (d.kind === 'ISP_IN' ? ' isp-in' : '') }, gInfra);
     el('rect', { x: d.x, y: d.y, width: d.w, height: d.h, rx: 3 }, g);
     const tt = el('title', {}, g); tt.textContent = d.name;
   });
@@ -205,14 +205,19 @@ function renderPlan() {
     t.textContent = `↓ ${riserOwn.length} káblov do stúpačky`;
   }
 
-  // optika medzi budovami
-  st.model.fibers.forEach(fb => {
-    [[fb.floorA, fb.ptsA, `optika do ${fb.buildingB.name} · ${fb.length} m`], [fb.floorB, fb.ptsB, `optika z ${fb.buildingA.name} · ${fb.length} m`]].forEach(([fl, pts, txt]) => {
-      if (fl !== f || pts.length < 2) return;
-      el('polyline', { points: ptsAttr(pts), class: 'fiber' }, svg);
-      const e = pts[pts.length - 1 === 0 ? 0 : (fl === fb.floorA ? pts.length - 1 : 0)];
-      const t = el('text', { x: e.x + 14, y: e.y - 14, class: 'fiber-label' }, svg); t.textContent = '🟡 ' + txt;
-    });
+  // prípojka ISP → router (VPN tunel do druhej pobočky)
+  st.model.wans.forEach(w => {
+    if (w.floor !== f || w.pts.length < 2) return;
+    el('polyline', { points: ptsAttr(w.pts), class: 'wan' }, svg);
+    const vpn = st.model.vpns.find(v => v.a === b || v.b === b);
+    const other = vpn ? (vpn.a === b ? vpn.b : vpn.a) : null;
+    const p0 = w.pts[0];
+    const t = el('text', { x: p0.x - 20, y: p0.y - 62, class: 'wan-label' }, svg);
+    t.textContent = `🌐 ISP ${b.code} – internet → ${w.router}`;
+    if (other) {
+      const t2 = el('text', { x: p0.x - 20, y: p0.y - 34, class: 'wan-label sub' }, svg);
+      t2.textContent = `🔒 IPsec VPN tunel do ${other.name}`;
+    }
   });
 
   // koncové zariadenia
@@ -252,7 +257,7 @@ function renderLegend() {
     items = sws.map(sw => [SW_COLORS[(sw.idx - 1) % SW_COLORS.length], sw.label]);
   } else {
     const gs = [...new Set(cs.map(c => c.group))];
-    items = Object.entries(GROUPS).filter(([k]) => gs.includes(k) || (k === 'fiber' && st.model.fibers.some(fb => fb.floorA === f || fb.floorB === f))).map(([, g]) => [g.color, g.label]);
+    items = Object.entries(GROUPS).filter(([k]) => gs.includes(k) || (k === 'wan' && st.model.wans.some(w => w.floor === f))).map(([, g]) => [g.color, g.label]);
   }
   $('planLegend').innerHTML = items.map(([c, l]) => `<span><i style="background:${c}"></i>${esc(l)}</span>`).join('') +
     `<span class="lg-pass"><i></i>zväzok z iného podlažia (cez stúpačku)</span>`;
@@ -456,7 +461,7 @@ function renderTable() {
     }</tbody></table>`;
     box.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => select(st.model.cables.find(c => c.id === tr.dataset.id), false));
   } else if (st.tab === 'links') {
-    const rows = st.model.links.filter(l => st.allFloors || l.building === curB() || /DIST|CORE/.test(l.b)).map(l => [l.a, l.ap, l.b, l.bp, l.medium, l.note || '']).filter(match);
+    const rows = st.model.links.filter(l => st.allFloors || l.building === curB() || l.both).map(l => [l.a, l.ap, l.b, l.bp, l.medium, l.note || '']).filter(match);
     box.innerHTML = `<table><thead><tr><th>Zariadenie A</th><th>Port A</th><th>Zariadenie B</th><th>Port B</th><th>Kábel</th><th>Poznámka</th></tr></thead><tbody>${rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   } else {
     box.innerHTML = `<table><thead><tr><th>Položka (obe budovy)</th><th>Množstvo</th><th>Poznámka</th></tr></thead><tbody>${st.model.bom.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
@@ -477,7 +482,6 @@ function exportCsv() {
 
 // ---------- parametre ----------
 const SETTINGS_FORM = [
-  ['buildingGap', 'Vzdialenosť budov A – B po trase optiky', 'm'],
   ['floorH', 'Výška podlažia (strop + doska)', 'm'],
   ['trayH', 'Výška káblového žľabu', 'm'],
   ['slackRack', 'Rezerva v racku (servisná slučka)', 'm'],
