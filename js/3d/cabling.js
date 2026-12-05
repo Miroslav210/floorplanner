@@ -61,13 +61,13 @@ export function classify(name = '') {
   if (n.includes('tv') || n.includes('projektor')) return 'TV';
   if (n.includes('bcu') || n.includes('čítač') || n.includes('turniket')) return 'ACS';
   if (n.includes('stôl') || n.includes('stol')) return 'TABLE';
-  if (n.includes('dvoj dvere')) return 'DOOR2';
+  if (/dvoj\s*dvere/.test(n)) return 'DOOR2';
   if (n.includes('dvere')) return 'DOOR';
   if (n.includes('schod')) return 'STAIRS';
   if (n.includes('wc')) return 'WC';
   if (n.includes('východ') || n.includes('vychod')) return 'EXIT';
-  if (n.includes('klimat')) return 'AC';
-  if (n.includes('skrin')) return 'CABINET';
+  if (n.includes('klimat') || /kl[ií]ma/.test(n)) return 'AC';
+  if (/skri[nň]/.test(n)) return 'CABINET';
   if (n.includes('recepc')) return 'RECEPTION';
   return 'OTHER';
 }

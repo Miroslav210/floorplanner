@@ -622,7 +622,7 @@ function setupSidebarEvents() {
       if (!floor || !typeSelect) return;
 
       const val = typeSelect.value.split('|');
-      const icon = val[0] || '📦';
+      const icon = val[0] || '';   // emoji sa už nepoužíva, ikonka sa kreslí podľa názvu/modelu (js/icons.js)
       const baseName = val[1] || 'Blok';
       const model = val[2] || '';
       const rawW = parseInt(val[3], 10) || 60;

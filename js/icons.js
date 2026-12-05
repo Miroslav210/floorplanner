@@ -37,8 +37,8 @@ const DEVICE_ICON_RULES = [
   [/sklen|z[aá]bradl|glass/, 'glass'],
   [/st[uú]pa[cč]k|riser/, 'riser'],
   [/\bups\b|rozv[aá]dza/, 'ups'],
-  [/zasad|velkystol|konferen/, 'meetingTable'],
-  [/dvoj\s*dvere|double/, 'doubleDoor'],
+  [/zasad|velkystol|ve[lľ]k[yý]\s*st[oô]l|konferen/, 'meetingTable'],
+  [/dvoj\s*dvere|door2|double/, 'doubleDoor'],
   [/n[uú]dzov|exit|v[yý]chod/, 'exit'],
   [/dvere|door/, 'door'],
   [/schod|stairs/, 'stairs'],
@@ -57,7 +57,7 @@ const DEVICE_ICON_RULES = [
   [/switch|prep[ií]na[cč]/, 'switch'],
   [/[cč][ií]ta[cč]k|bcu|reader/, 'cardReader'],
   [/turniket|turnstile/, 'turnstile'],
-  [/klimatiz|\bac\b/, 'ac'],
+  [/klimatiz|kl[ií]ma|\bac\b/, 'ac'],
   [/skri|cabinet|archiv/, 'cabinet'],
   [/st[lĺ]p|nosn[ií]k|column|stlp/, 'column']
 ];

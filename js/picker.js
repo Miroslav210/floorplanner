@@ -56,6 +56,7 @@ function initDevicePicker() {
         close();
       };
       item.dataset.value = opt.value;
+      if (opt.title) item.title = opt.title;
       menu.appendChild(item);
     });
   });

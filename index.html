@@ -132,47 +132,43 @@
         <div class="section-title">📦 Prvky (Bloky, krok 10 cm)</div>
         <div class="input-group">
           <select id="deviceType">
-            <optgroup label="Koncové Zariadenia">
-              <option value="💻|PC Desktop|PC-PT|60|50|endpoint">💻 PC Desktop (60×50 cm)</option>
-              <option value="💻|Laptop|Laptop-PT|50|40|endpoint">💻 Laptop (50×40 cm)</option>
-              <option value="☎️|IP Phone|IP-Phone|30|30|endpoint">☎️ Cisco IP Phone (30×30 cm)</option>
-              <option value="🖨️|Tlačiareň|Printer|60|50|endpoint">🖨️ Tlačiareň (60×50 cm)</option>
-              <option value="📶|Wi-Fi AP|AP-2702i|30|30|endpoint">📶 Wi-Fi AP LAP-2702i (30×30 cm)</option>
+            <optgroup label="Sieť">
+              <option value="|Rack|Rack-42U|60|100|network" title="predvolená veľkosť 60 × 100 cm">Rack</option>
+              <option value="|Router|Router-PT|40|30|network" title="predvolená veľkosť 40 × 30 cm">Router</option>
+              <option value="|Switch|Switch-PT|40|20|network" title="predvolená veľkosť 40 × 20 cm">Switch</option>
+              <option value="|Wi-Fi|AP-2702i|30|30|endpoint" title="predvolená veľkosť 30 × 30 cm">Wi-Fi</option>
+              <option value="|Stúpačka|Riser|30|40|network" title="predvolená veľkosť 30 × 40 cm">Stúpačka</option>
+              <option value="|UPS|UPS|80|200|network" title="predvolená veľkosť 80 × 200 cm">UPS</option>
             </optgroup>
-
-            <optgroup label="Sieť & Serverovňa">
-              <option value="🖥️|Rack|Rack-42U|60|100|network">🖥️ Rack 42U (60×100 cm)</option>
-              <option value="🌐|Router|Router-PT|40|30|network">🌐 Router (40×30 cm)</option>
-              <option value="🔀|Switch|Switch-PT|40|20|network">🔀 Switch (40×20 cm)</option>
-              <option value="⬆️|Stúpačka|Riser|30|40|network">⬆️ Stúpačka / kábl. šachta (30×40 cm)</option>
-              <option value="🔋|UPS / rozvádzač|UPS|80|200|network">🔋 UPS / rozvádzač (80×200 cm)</option>
-              <option value="❄️|Klimatizácia|AC|20|100|network">❄️ Klimatizácia (20×100 cm)</option>
+            <optgroup label="Zariadenia">
+              <option value="|PC|PC-PT|60|50|endpoint" title="predvolená veľkosť 60 × 50 cm">PC</option>
+              <option value="|Notebook|Laptop-PT|50|40|endpoint" title="predvolená veľkosť 50 × 40 cm">Notebook</option>
+              <option value="|Telefón|IP-Phone|30|30|endpoint" title="predvolená veľkosť 30 × 30 cm">Telefón</option>
+              <option value="|Tlačiareň|Printer|60|50|endpoint" title="predvolená veľkosť 60 × 50 cm">Tlačiareň</option>
+              <option value="|TV|TV|120|20|furniture" title="predvolená veľkosť 120 × 20 cm">TV</option>
             </optgroup>
-
-            <optgroup label="Prístup & Bezpečnosť">
-              <option value="🚪|Dvere s čítačkou (BCU)|Door-BCU|90|20|security">🚪 Dvere s čítačkou BCU (90×20 cm)</option>
-              <option value="🚪🚪|Dvoj Dvere s čítačkou (BCU)|Door2-BCU|160|20|security">🚪 Dvojdvere s čítačkou BCU (160×20 cm)</option>
-              <option value="🎴|BCU Čítačka|BCU-MCU|30|30|security">🎴 BCU Čítačka (30×30 cm)</option>
-              <option value="🎥|IP Kamera|IP-Cam|40|40|security">🎥 IP Kamera (40×40 cm)</option>
-              <option value="🚧|Turniket|Turniket|120|60|security">🚧 Turniket (120×60 cm)</option>
-              <option value="🧊|Sklenená stena / zábradlie|Glass|100|10|glass">🧊 Sklenená stena / zábradlie (100×10 cm)</option>
-              <option value="💁|Recepcia|Recepcia|200|90|furniture">💁 Recepcia (200×90 cm)</option>
+            <optgroup label="Bezpečnosť">
+              <option value="|Dvere s čítačkou|Door-BCU|90|20|security" title="predvolená veľkosť 90 × 20 cm">Dvere s čítačkou</option>
+              <option value="|Dvojdvere s čítačkou|Door2-BCU|160|20|security" title="predvolená veľkosť 160 × 20 cm">Dvojdvere s čítačkou</option>
+              <option value="|Čítačka|BCU-MCU|30|30|security" title="predvolená veľkosť 30 × 30 cm">Čítačka</option>
+              <option value="|Kamera|IP-Cam|40|40|security" title="predvolená veľkosť 40 × 40 cm">Kamera</option>
+              <option value="|Turniket|Turniket|120|60|security" title="predvolená veľkosť 120 × 60 cm">Turniket</option>
             </optgroup>
-
-            <optgroup label="Dvere & Konštrukcia">
-              <option value="🚪|Dvere|Door|90|20|arch">🚪 Dvere (90×20 cm)</option>
-              <option value="🚪🚪|Dvoj Dvere|Door2|180|20|arch">🚪 Dvojdvere (180×20 cm)</option>
-              <option value="🏃|Núdzový Východ|Exit|100|20|arch">🏃 Núdzový východ (100×20 cm)</option>
-              <option value="🏛️|Stĺp|Stlp|40|40|arch">🏛️ Stĺp / Nosník (40×40 cm)</option>
-              <option value="🪜|Schodisko|Schody|240|120|arch">🪜 Schodisko (240×120 cm)</option>
+            <optgroup label="Stavba">
+              <option value="|Dvere|Door|90|20|arch" title="predvolená veľkosť 90 × 20 cm">Dvere</option>
+              <option value="|Dvojdvere|Door2|180|20|arch" title="predvolená veľkosť 180 × 20 cm">Dvojdvere</option>
+              <option value="|Núdzový východ|Exit|100|20|arch" title="predvolená veľkosť 100 × 20 cm">Núdzový východ</option>
+              <option value="|Sklenená stena|Glass|100|10|glass" title="predvolená veľkosť 100 × 10 cm">Sklenená stena</option>
+              <option value="|Schody|Schody|240|120|arch" title="predvolená veľkosť 240 × 120 cm">Schody</option>
+              <option value="|Stĺp|Stlp|40|40|arch" title="predvolená veľkosť 40 × 40 cm">Stĺp</option>
+              <option value="|WC|WC|80|90|furniture" title="predvolená veľkosť 80 × 90 cm">WC</option>
             </optgroup>
-
-            <optgroup label="Nábytok & Vybavenie">
-              <option value="🪑|Pracovný stôl|Stol|140|70|furniture">🪑 Pracovný stôl (140×70 cm)</option>
-              <option value="🪑|Zasadací stôl|VelkyStol|240|110|furniture">🪑 Zasadací stôl (240×110 cm)</option>
-              <option value="📺|TV / Projektor|TV|120|20|furniture">📺 TV / Projektor (120×20 cm)</option>
-              <option value="🗄️|Skrina|Skrina|100|60|furniture">🗄️ Skriňa (100×60 cm)</option>
-              <option value="🚽|WC|WC|80|90|furniture">🚽 WC kabínka (80×90 cm)</option>
+            <optgroup label="Nábytok">
+              <option value="|Stôl|Stol|140|70|furniture" title="predvolená veľkosť 140 × 70 cm">Stôl</option>
+              <option value="|Veľký stôl|VelkyStol|240|110|furniture" title="predvolená veľkosť 240 × 110 cm">Veľký stôl</option>
+              <option value="|Recepcia|Recepcia|200|90|furniture" title="predvolená veľkosť 200 × 90 cm">Recepcia</option>
+              <option value="|Skriňa|Skrina|100|60|furniture" title="predvolená veľkosť 100 × 60 cm">Skriňa</option>
+              <option value="|Klíma|AC|20|100|network" title="predvolená veľkosť 20 × 100 cm">Klíma</option>
             </optgroup>
           </select>
 
