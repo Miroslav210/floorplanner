@@ -45,6 +45,7 @@
       <input type="file" id="importJsonInput" accept=".json" style="display: none" />
       <button class="secondary theme-toggle" id="themeToggleBtn" title="Prepnúť svetlý / tmavý režim">🌙 Tmavý režim</button>
       <button class="secondary" id="importJsonBtn">📂 Import JSON</button>
+      <button class="secondary" id="loadWebBtn" title="Zahodí návrh uložený v prehliadači a načíta aktuálnu verziu z webu">🌐 Z webu</button>
       <button class="secondary" id="exportJsonBtn">💾 Export JSON</button>
       <button class="primary" id="exportImgBtn">📷 PNG</button>
     </div>
@@ -197,10 +198,12 @@
     <div id="roomCount">Miestnosti: 0</div>
     <div id="devCount">Bloky: 0</div>
     <div id="selectedCount">Vybrané: 0</div>
+    <div id="designSource"></div>
     <div id="canvasSizeDisplay">Plocha: 27.5m × 15.6m</div>
   </footer>
 
   <!-- SKRIPTY -->
+  <script src="js/design.js"></script>
   <script src="js/state.js"></script>
   <script src="js/icons.js"></script>
   <script src="js/picker.js"></script>

@@ -22,18 +22,9 @@ function loadSettings() {
 function saveSettings() { try { localStorage.setItem('fp-kab-settings', JSON.stringify(st.settings)); } catch (e) {} }
 
 async function loadData() {
-  try {
-    const saved = localStorage.getItem('fp-kab-json');
-    if (saved) { st.data = JSON.parse(saved); st.source = localStorage.getItem('fp-kab-json-name') || 'importovaný JSON'; return; }
-  } catch (e) {}
-  try {
-    const res = await fetch('NEXUS_navrh_budovy.json', { cache: 'no-store' });
-    st.data = await res.json();
-    st.source = 'NEXUS_navrh_budovy.json (z webu)';
-  } catch (e) {
-    st.data = { buildings: [] };
-    st.source = 'nenačítané – použi Import JSON';
-  }
+  const res = await FPDesign.load();
+  st.data = res.data || { buildings: [] };
+  st.source = res.data ? FPDesign.describe(res) : 'nenačítané – použi Import JSON';
 }
 
 function rebuild() {
@@ -342,6 +333,7 @@ function renderDetail() {
       <div class="d-grid">
         <span>Podlažie</span><b>${esc(sw.floor.name)}</b>
         <span>Obsadené porty</span><b>${used} / ${sw.ports} (rezerva ${sw.ports - used})</b>
+        <span>V Packet Traceri</span><b>${esc(sw.ptMain ? sw.pt : `zastupuje ho ${sw.pt}`)}</b>
         <span>Uplink</span><b>${link ? `Gi0/1 → ${esc(link.b)} ${esc(link.bp)}` : '—'}</b>
       </div>
       <div class="side-title" style="margin-top:8px">Čo je zapojené na portoch</div>
@@ -461,8 +453,8 @@ function renderTable() {
     }</tbody></table>`;
     box.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => select(st.model.cables.find(c => c.id === tr.dataset.id), false));
   } else if (st.tab === 'links') {
-    const rows = st.model.links.filter(l => st.allFloors || l.building === curB() || l.both).map(l => [l.a, l.ap, l.b, l.bp, l.medium, l.note || '']).filter(match);
-    box.innerHTML = `<table><thead><tr><th>Zariadenie A</th><th>Port A</th><th>Zariadenie B</th><th>Port B</th><th>Kábel</th><th>Poznámka</th></tr></thead><tbody>${rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    const rows = st.model.links.filter(l => st.allFloors || l.building === curB() || l.both).map(l => [l.a, l.ap, l.b, l.bp, l.medium, l.pt || '', l.note || '']).filter(match);
+    box.innerHTML = `<table><thead><tr><th>Zariadenie A</th><th>Port A</th><th>Zariadenie B</th><th>Port B</th><th>Kábel</th><th>V Packet Traceri</th><th>Poznámka</th></tr></thead><tbody>${rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   } else {
     box.innerHTML = `<table><thead><tr><th>Položka (obe budovy)</th><th>Množstvo</th><th>Poznámka</th></tr></thead><tbody>${st.model.bom.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   }
@@ -473,8 +465,8 @@ function exportCsv() {
   const lines = [['Budova', 'Podlažie', 'Označenie', 'Zariadenie', 'Miestnosť', 'Zásuvka', 'Patch panel', 'PP port', 'Switch', 'Port', 'PoE', 'Dĺžka (m)', 'Rack'].map(q).join(';')];
   st.model.cables.forEach(c => lines.push([c.building.name, c.floor.name, c.label, c.device.name, c.room, c.outlet.id, c.pp, c.ppPort, c.sw ? c.sw.label : '', c.swPort, c.poe ? 'áno' : '', fmt(c.length), c.rack.name].map(q).join(';')));
   lines.push('');
-  lines.push(['Zariadenie A', 'Port A', 'Zariadenie B', 'Port B', 'Kábel', 'Poznámka'].map(q).join(';'));
-  st.model.links.forEach(l => lines.push([l.a, l.ap, l.b, l.bp, l.medium, l.note || ''].map(q).join(';')));
+  lines.push(['Zariadenie A', 'Port A', 'Zariadenie B', 'Port B', 'Kábel', 'V Packet Traceri', 'Poznámka'].map(q).join(';'));
+  st.model.links.forEach(l => lines.push([l.a, l.ap, l.b, l.bp, l.medium, l.pt || '', l.note || ''].map(q).join(';')));
   const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'NEXUS_kabelaz_porty.csv'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -520,15 +512,23 @@ function setupUi() {
     rd.onload = () => {
       try {
         const data = JSON.parse(rd.result);
-        if (!data.buildings) throw new Error('chýba "buildings"');
-        st.data = data; st.source = file.name;
-        try { localStorage.setItem('fp-kab-json', rd.result); localStorage.setItem('fp-kab-json-name', file.name); } catch (er) {}
+        if (!FPDesign.valid(data)) throw new Error('chýbajú budovy');
+        if (!FPDesign.confirmReplace()) return;
+        st.data = data;
+        st.source = FPDesign.save(data, { name: file.name, edited: false }) ? `uložený v prehliadači (${file.name})` : `${file.name} (nedá sa uložiť v prehliadači)`;
         st.b = 0; st.f = 0; st.sel = null; st.selSw = null; st.rack = null; st.vb = null;
         rebuild(); renderAll();
       } catch (er) { console.warn('Import JSON zlyhal', er); $('planStats').innerHTML = `<em class="bad">Súbor sa nepodarilo načítať: ${esc(er.message)}</em>`; }
     };
     rd.readAsText(file);
     e.target.value = '';
+  };
+  $('loadWebBtn').onclick = async () => {
+    if (!FPDesign.confirmReplace()) return;
+    FPDesign.clear();
+    await loadData();
+    st.b = 0; st.f = 0; st.sel = null; st.selSw = null; st.rack = null; st.vb = null;
+    rebuild(); renderAll();
   };
   $('settingsBtn').onclick = () => { renderSettings(); $('settingsModal').hidden = false; };
   $('settingsClose').onclick = () => { $('settingsModal').hidden = true; };

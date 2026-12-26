@@ -24,8 +24,6 @@ let wallLastX = 0;
 let wallLastY = 0;
 
 document.addEventListener('DOMContentLoaded', () => {
-  initAppState(null);
-
   // Svetlý / tmavý režim
   const themeBtn = document.getElementById('themeToggleBtn');
   const applyThemeLabel = () => {
@@ -43,14 +41,59 @@ document.addEventListener('DOMContentLoaded', () => {
       renderAll();
     };
   }
-  applyCanvasDimensions(appState.canvasWidthMeter, appState.canvasHeightMeter);
-  renderAll();
   setupHeaderEvents();
   setupCanvasEvents();
   setupSidebarEvents();
   setupKeyboardShortcuts();
   setupRenameEvents();
+  loadDesign();
+  setupAutosave();
 });
+
+// Návrh: uložený v prehliadači, inak aktuálny z webu (js/design.js)
+let savedSnapshot = null; // naposledy uložený stav; null = ešte sa načítava
+
+function designPayload() {
+  return {
+    version: "2D-Rooms-Devices-v1",
+    canvasWidthMeter: appState.canvasWidthMeter,
+    canvasHeightMeter: appState.canvasHeightMeter,
+    buildings: appState.buildings
+  };
+}
+
+function showDesign(json) {
+  initAppState(json);
+  applyCanvasDimensions(appState.canvasWidthMeter, appState.canvasHeightMeter);
+  renderAll();
+  savedSnapshot = JSON.stringify(designPayload());
+}
+
+function showDesignSource(text) {
+  const el = document.getElementById('designSource');
+  if (el) el.innerText = 'Návrh: ' + text;
+}
+
+async function loadDesign() {
+  savedSnapshot = null;
+  const res = await FPDesign.load();
+  showDesign(res.data);
+  showDesignSource(res.data ? FPDesign.describe(res) : 'ukážka (návrh z webu sa nenačítal)');
+}
+
+function autosave() {
+  if (savedSnapshot === null) return;
+  const now = JSON.stringify(designPayload());
+  if (now === savedSnapshot) return;
+  savedSnapshot = now;
+  const ok = FPDesign.save(designPayload(), { edited: true });
+  showDesignSource(ok ? 'zmeny uložené v prehliadači' : '⚠ zmeny sa nedajú uložiť v prehliadači, použi Export JSON');
+}
+
+function setupAutosave() {
+  setInterval(autosave, 1500);
+  window.addEventListener('pagehide', autosave);
+}
 
 // Premenovanie: dvojklik na prvok/miestnosť alebo pole „Názov“ v ľavom paneli
 function setupRenameEvents() {
@@ -193,12 +236,8 @@ function setupHeaderEvents() {
   const exportJsonBtn = document.getElementById('exportJsonBtn');
   if (exportJsonBtn) {
     exportJsonBtn.onclick = () => {
-      const payload = {
-        version: "2D-Rooms-Devices-v1",
-        canvasWidthMeter: appState.canvasWidthMeter,
-        canvasHeightMeter: appState.canvasHeightMeter,
-        buildings: appState.buildings
-      };
+      autosave();
+      const payload = designPayload();
       const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(payload, null, 2));
       const downloadAnchor = document.createElement('a');
       downloadAnchor.setAttribute("href", dataStr);
@@ -206,6 +245,17 @@ function setupHeaderEvents() {
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
+      FPDesign.markExported();
+    };
+  }
+
+  const loadWebBtn = document.getElementById('loadWebBtn');
+  if (loadWebBtn) {
+    loadWebBtn.onclick = () => {
+      autosave();
+      if (!FPDesign.confirmReplace()) return;
+      FPDesign.clear();
+      loadDesign();
     };
   }
 
@@ -220,9 +270,12 @@ function setupHeaderEvents() {
       reader.onload = (event) => {
         try {
           const json = JSON.parse(event.target.result);
-          initAppState(json);
-          applyCanvasDimensions(appState.canvasWidthMeter, appState.canvasHeightMeter);
-          renderAll();
+          if (!FPDesign.valid(json)) throw new Error('chýbajú budovy');
+          autosave();
+          if (!FPDesign.confirmReplace()) return;
+          showDesign(json);
+          const ok = FPDesign.save(designPayload(), { name: file.name, edited: false });
+          showDesignSource(ok ? `uložený v prehliadači (${file.name})` : `${file.name} (nedá sa uložiť v prehliadači)`);
         } catch (err) {
           alert("Chybný JSON súbor!");
         }

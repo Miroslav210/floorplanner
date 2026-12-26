@@ -183,3 +183,6 @@ i.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margi
 .portlist tr.free td { color: var(--text-muted); }
 .portlist tr.up td { color: #a16207; font-weight: 600; }
 .rack-svg .k-nvr .rk-body { fill: #7c2d12; }
+.rack-svg .k-server .rk-body { fill: #475569; }
+.rack-svg .k-wlc .rk-body { fill: #9a3412; }
+.rack-svg .k-sw .rk-label { font-size: 8.4px; }

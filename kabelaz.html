@@ -10,6 +10,7 @@
     try { document.documentElement.dataset.theme = localStorage.getItem('fp-theme') || 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }
   </script>
   <script src="js/icons.js"></script>
+  <script src="js/design.js"></script>
 </head>
 <body>
   <header>
@@ -43,6 +44,7 @@
     <div class="header-right">
       <input type="file" id="importJsonInput" accept=".json" style="display:none" />
       <button class="secondary" id="importJsonBtn" title="Načítať tvoj aktuálny JSON z 2D editora">📂 Import JSON</button>
+      <button class="secondary" id="loadWebBtn" title="Zahodí návrh uložený v prehliadači a načíta aktuálnu verziu z webu">🌐 Z webu</button>
       <button class="secondary" id="exportCsvBtn" title="Tabuľka portov (CSV) pre Packet Tracer / Excel">📋 CSV</button>
       <button class="secondary" id="settingsBtn" title="Parametre výpočtu">⚙ Parametre</button>
       <button class="secondary theme-toggle" id="themeToggleBtn" title="Svetlý / tmavý režim">🌙</button>
@@ -65,7 +67,7 @@
             <button class="tab-btn" data-tab="bom">Materiál</button>
           </div>
           <label class="chk"><input type="checkbox" id="allFloorsChk" /> všetky podlažia budovy</label>
-          <input type="text" id="tableFilter" placeholder="Hľadať (PC, SW-A0-1, Fa0/5, miestnosť…)" />
+          <input type="text" id="tableFilter" placeholder="Hľadať (PC, ACC-A-0-1, Fa0/5, miestnosť…)" />
           <button class="secondary" id="toggleTableBtn" title="Skryť / zobraziť tabuľku">▾</button>
         </div>
         <div class="table-scroll" id="tableScroll"></div>

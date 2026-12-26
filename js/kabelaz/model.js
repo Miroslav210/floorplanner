@@ -175,13 +175,19 @@ export function buildModel(data, settings = {}) {
       const items = rk.items;
       if (rk.role === 'CORE') {
         items.push({ kind: 'router', label: `R-${b.code}1`, model: 'Cisco ISR 4331 (internet + VPN brána)', ports: ['Gi0/0/0', 'Gi0/0/1', 'Gi0/0/2'] });
-        items.push({ kind: 'fw', label: `FW-${b.code}`, model: 'Cisco ASA 5506-X', ports: ['Gi1/1', 'Gi1/2', 'Gi1/3', 'Gi1/4', 'Gi1/5', 'Gi1/6', 'Gi1/7', 'Gi1/8'] });
         items.push({ kind: 'mgr', label: 'Organizér' });
         items.push({ kind: 'core', label: `CORE-${b.code}`, model: 'Cisco 3650-24PS', ports: 24 });
         items.push({ kind: 'mgr', label: 'Organizér' });
+        items.push({ kind: 'server', label: `SRV-${b.code}`, model: 'Server – DHCP pobočky' });
+        items.push({ kind: 'server', label: 'SRV-BACKUP', model: 'Server – zálohy dát a konfigurácií' });
         items.push({ kind: 'nvr', label: `NVR-${b.code}`, model: 'NVR – záznamník kamier' });
+        items.push({ kind: 'wlc', label: `WLC-${b.code}`, model: 'Cisco WLC 3504 – Wi-Fi kontrolér' });
       } else if (rk.role === 'DIST') {
         items.push({ kind: 'core', label: `DIST-${b.code}`, model: 'Cisco 3650-24PS', ports: 24 });
+        items.push({ kind: 'mgr', label: 'Organizér' });
+        items.push({ kind: 'server', label: `SRV-${b.code}`, model: 'Server – DHCP pobočky' });
+        items.push({ kind: 'nvr', label: `NVR-${b.code}`, model: 'NVR – záznamník kamier' });
+        items.push({ kind: 'wlc', label: `WLC-${b.code}`, model: 'Cisco WLC 3504 – Wi-Fi kontrolér' });
       } else if (rk.role === 'ROUTER') {
         items.push({ kind: 'modem', label: `ONT-${b.code}`, model: 'Prípojka ISP (ONT / modem poskytovateľa)' });
         items.push({ kind: 'router', label: `R-${b.code}1`, model: 'Cisco ISR 4331 (internet + VPN brána)', ports: ['Gi0/0/0', 'Gi0/0/1', 'Gi0/0/2'] });
@@ -194,7 +200,9 @@ export function buildModel(data, settings = {}) {
         const n = Math.max(1, Math.ceil(cabled.length / per));
         const sws = [];
         for (let k = 1; k <= n; k++) {
-          const sw = { kind: 'sw', label: `SW-${f.code}-${k}`, model: 'Cisco 3560-24PS (PoE)', ports: S.portsPerSwitch, floor: f, portMap: {}, idx: swCount[b.code] = (swCount[b.code] || 0) + 1 };
+          // v Packet Traceri je na podlažie jeden switch (ACC-A-0) a zastupuje všetky skutočné (ACC-A-0-1, -2 …)
+          const pt = `ACC-${b.code}-${f.index}`;
+          const sw = { kind: 'sw', label: `${pt}-${k}`, pt, ptMain: k === 1, model: 'Cisco 3560-24PS (PoE)', ports: S.portsPerSwitch, floor: f, portMap: {}, idx: swCount[b.code] = (swCount[b.code] || 0) + 1 };
           const pp = { kind: 'pp', label: `PP-${f.code}-${k}`, model: 'Patch panel 24× Cat6', ports: 24, sw, portMap: sw.portMap };
           items.push(pp, { kind: 'mgr', label: 'Organizér' }, sw);
           sws.push(sw);
@@ -215,7 +223,7 @@ export function buildModel(data, settings = {}) {
       // U pozície: zhora, napájanie odspodu
       let u = 42;
       items.filter(it => it.kind !== 'ups' && it.kind !== 'pdu').forEach(it => { it.size = it.size || 1; it.u = u; u -= it.size; });
-      const ups = items.find(it => it.kind === 'ups'); ups.u = 2; // U1–U2
+      const ups = items.find(it => it.kind === 'ups'); ups.u = 1; // U1–U2
       const pdu = items.find(it => it.kind === 'pdu'); pdu.size = 1; pdu.u = 3;
       rk.usedU = items.reduce((s, it) => s + (it.size || 1), 0);
       if (u < 3) issues.push(`${rk.name}: obsah sa nezmestí do 42U.`);
@@ -254,27 +262,31 @@ export function buildModel(data, settings = {}) {
   buildings.forEach(b => {
     const core = b.racks.flatMap(r => r.items).find(it => it.kind === 'core');
     if (!core) return;
+    // Porty core switcha sú v poradí ako v zozname pre Packet Tracer: (router), prvý switch
+    // každého podlažia, servery, NVR, WLC; ďalšie skutočné switche idú až za ne.
     let next = 1;
     const coreRack = b.racks.find(r => r.items.includes(core));
+    const all = b.racks.flatMap(r => r.items);
+    const rtr = all.find(it => it.kind === 'router');
     const routerRack = b.racks.find(r => r.role === 'ROUTER');
-    const rtr = b.racks.flatMap(r => r.items).find(it => it.kind === 'router');
-    const fw = b.racks.flatMap(r => r.items).find(it => it.kind === 'fw');
-    if (fw) {
-      links.push({ a: rtr.label, ap: 'Gi0/0/0 (WAN)', b: `ISP ${b.code} (internet)`, bp: '—', medium: 'prípojka od poskytovateľa', building: b, note: 'hlavné pripojenie, cez neho ide VPN tunel' });
-      links.push({ a: rtr.label, ap: 'Gi0/0/1', b: fw.label, bp: 'Gi1/1 (outside)', medium: 'patch Cat6 0,5 m', building: b });
-      links.push({ a: fw.label, ap: 'Gi1/2 (inside)', b: core.label, bp: `Gi1/0/${next++}`, medium: 'patch Cat6 0,5 m', building: b });
+    const patch = r => r === coreRack ? 'patch Cat6 0,5 m' : 'patch Cat6 2 m (vedľajší rack)';
+    const toCore = (it, ap, extra) => links.push({ a: it.label, ap, b: core.label, bp: `Gi1/0/${next++}`, building: b, ...extra });
+    if (rtr) {
+      links.push({ a: rtr.label, ap: 'Gi0/0/0 (WAN)', b: `ISP ${b.code} (internet)`, bp: '—', medium: routerRack ? 'prípojka od poskytovateľa (ONT v racku)' : 'prípojka od poskytovateľa', building: b, pt: 'priamy kábel do ISP', note: 'hlavné pripojenie, cez neho ide VPN tunel' });
+      const lan = { medium: patch(b.racks.find(r => r.items.includes(rtr))), pt: 'priamy kábel', note: 'LAN pobočky' };
+      if (routerRack) links.push({ a: rtr.label, ap: 'Gi0/0/1 (LAN)', b: core.label, bp: 'Gi1/0/24', building: b, ...lan });
+      else toCore(rtr, 'Gi0/0/1 (LAN)', lan);
     }
-    const nvr = b.racks.flatMap(r => r.items).find(it => it.kind === 'nvr');
-    if (nvr) links.push({ a: nvr.label, ap: 'Gi0', b: core.label, bp: `Gi1/0/${next++}`, medium: 'patch Cat6 0,5 m', building: b, note: 'záznam kamier' });
-    b.racks.filter(r => r.role === 'ACCESS').forEach(r => r.items.filter(it => it.kind === 'sw').forEach(sw => {
-      const same = r === coreRack;
-      links.push({ a: sw.label, ap: 'Gi0/1', b: core.label, bp: `Gi1/0/${next++}`, medium: same ? 'patch Cat6 0,5 m' : 'patch Cat6 2 m (vedľajší rack)', building: b, note: 'uplink (trunk)' });
-    }));
-    if (routerRack && rtr && !fw) {
-      links.push({ a: rtr.label, ap: 'Gi0/0/0 (WAN)', b: `ISP ${b.code} (internet)`, bp: '—', medium: 'prípojka od poskytovateľa (ONT v racku)', building: b, note: 'hlavné pripojenie, cez neho ide VPN tunel' });
-      links.push({ a: rtr.label, ap: 'Gi0/0/1 (LAN)', b: core.label, bp: 'Gi1/0/24', medium: 'patch Cat6 2 m (vedľajší rack)', building: b, note: 'LAN pobočky' });
-      links.push({ a: rtr.label, ap: 'Gi0/0/2 (WAN 2)', b: `LTE-${b.code}`, bp: '—', medium: 'patch Cat6 0,5 m (modem v racku)', building: b, note: 'záložné pripojenie – pri výpadku ISP ide VPN cez LTE' });
-    }
+    const access = b.racks.filter(r => r.role === 'ACCESS').flatMap(r => r.items.filter(it => it.kind === 'sw').map(sw => ({ sw, r })))
+      .sort((x, y) => x.sw.floor.index - y.sw.floor.index);
+    const uplink = ({ sw, r }) => toCore(sw, 'Gi0/1', { medium: patch(r), pt: sw.ptMain ? `${sw.pt}, krížený kábel` : `nekresliť, zastupuje ho ${sw.pt}`, note: 'uplink (trunk)' });
+    access.filter(x => x.sw.ptMain).forEach(uplink);
+    all.filter(it => it.kind === 'server').forEach(it => toCore(it, 'Fa0', { medium: patch(coreRack), pt: 'priamy kábel', note: it.model.replace(/^Server – /, '') }));
+    all.filter(it => it.kind === 'nvr').forEach(it => toCore(it, 'Fa0', { medium: patch(coreRack), pt: 'priamy kábel', note: 'záznam kamier' }));
+    all.filter(it => it.kind === 'wlc').forEach(it => toCore(it, 'Gi1', { medium: patch(coreRack), pt: 'priamy kábel', note: 'riadi Wi-Fi AP pobočky' }));
+    access.filter(x => !x.sw.ptMain).forEach(uplink);
+    const lte = all.find(it => it.kind === 'modem' && /^LTE/.test(it.label));
+    if (rtr && lte) links.push({ a: rtr.label, ap: 'Gi0/0/2 (WAN 2)', b: lte.label, bp: '—', medium: 'patch Cat6 0,5 m (modem v racku)', building: b, pt: 'nie je v zozname', note: 'záložné pripojenie – pri výpadku ISP ide VPN cez LTE' });
   });
   // pobočky na rôznych adresách: prípojka ISP v každej budove + VPN tunel medzi routrami
   const wans = [];
@@ -293,7 +305,7 @@ export function buildModel(data, settings = {}) {
     const ra = routerOf(coreB), rb = routerOf(b);
     if (!ra || !rb) return;
     vpns.push({ from: ra.router.label, to: rb.router.label, a: coreB, b });
-    links.push({ a: ra.router.label, ap: 'Gi0/0/0 (WAN)', b: rb.router.label, bp: 'Gi0/0/0 (WAN)', medium: 'IPsec VPN tunel cez internet (nie kábel)', building: coreB, both: true, note: `site-to-site ${coreB.name} ↔ ${b.name}, len pre zamestnancov` });
+    links.push({ a: ra.router.label, ap: 'Gi0/0/0 (WAN)', b: rb.router.label, bp: 'Gi0/0/0 (WAN)', medium: 'IPsec VPN tunel cez internet (nie kábel)', building: coreB, both: true, pt: 'bez kábla', note: `site-to-site ${coreB.name} ↔ ${b.name}, len pre zamestnancov` });
   });
 
   // --- súhrn
@@ -306,6 +318,9 @@ export function buildModel(data, settings = {}) {
     ['Stropný bod RJ45 (AP, kamery)', `${cables.filter(c => c.outlet.kind === 'strop').length} ks`, ''],
     ['Bod RJ45 pri dverách / turnikete', `${cables.filter(c => c.outlet.kind === 'bod').length} ks`, ''],
     ['Switch Cisco 3560-24PS (PoE)', `${racks.flatMap(r => r.items).filter(it => it.kind === 'sw').length} ks`, 'access'],
+    ['Server (DHCP, zálohy)', `${racks.flatMap(r => r.items).filter(it => it.kind === 'server').length} ks`, ''],
+    ['NVR (záznam kamier)', `${racks.flatMap(r => r.items).filter(it => it.kind === 'nvr').length} ks`, ''],
+    ['Wi-Fi kontrolér Cisco WLC 3504', `${racks.flatMap(r => r.items).filter(it => it.kind === 'wlc').length} ks`, ''],
     ['Patch panel 24× Cat6', `${racks.flatMap(r => r.items).filter(it => it.kind === 'pp').length} ks`, ''],
     ['Patch kábel 0,5 m (PP → switch)', `${cables.length} ks`, ''],
     ['Patch kábel 2–3 m (zásuvka → zariadenie)', `${cables.filter(c => c.outlet.kind !== 'strop').length} ks`, '']
