@@ -178,7 +178,7 @@ function recompute() {
   computeSite();
 }
 
-// ---------- Pozemok: každá pobočka je na inej adrese (A Petržalka, B Ružinov) ----------
+// ---------- Pozemok: každá pobočka je na inej adrese (A New York, B Austin) ----------
 // Budovy nestoja vedľa seba – každá má vlastný pozemok s ulicou, prepína sa tlačidlom / teleportom.
 const GROUND_Y = -0.12;   // terén je tesne pod podlahou prízemia
 let site = { off: [{ x: 0, z: 0 }], boxes: [], doors: [] };

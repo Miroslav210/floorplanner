@@ -8,7 +8,7 @@
  *  - z vyšších podlaží ide kábel cez stúpačku (aj s vodorovným prechodom, ak je stúpačka posunutá),
  *  - v racku: patch panel port N = switch port Fa0/N (1:1),
  *  - medzi rackmi: uplinky (patch káble),
- *  - pobočky A (Petržalka) a B (Ružinov) sú na rôznych adresách: každá má vlastné pripojenie
+ *  - pobočky A (New York) a B (Austin, Texas) sú na rôznych adresách: každá má vlastné pripojenie
  *    od ISP a routre 4331 ich spájajú site-to-site IPsec VPN tunelom cez internet (nie kábel).
  */
 

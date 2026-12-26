@@ -5,7 +5,7 @@
   "buildings": [
     {
       "id": "b_1",
-      "name": "Budova A – Petržalka (centrála)",
+      "name": "Budova A – New York (centrála)",
       "floors": [
         {
           "id": "f_1",
@@ -2926,7 +2926,7 @@
     },
     {
       "id": "b_1796378608852",
-      "name": "Budova B – Ružinov (pobočka)",
+      "name": "Budova B – Austin, Texas (pobočka)",
       "floors": [
         {
           "id": "f_1796378608852",
