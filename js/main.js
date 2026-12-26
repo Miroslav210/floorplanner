@@ -159,6 +159,7 @@ function setupRenameEvents() {
       if (!sel || !isReaderDoor(sel.item)) return;
       const opposite = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
       sel.item.readerSide = opposite[readerSideOf(sel.item)];
+      sel.item.readerManual = true;
       renderCanvasElements();
     };
   }
@@ -369,6 +370,22 @@ function setupHeaderEvents() {
   }
 }
 
+const snapTo = (v, step) => Math.round(v / step) * step;
+let dragAnchorId = null; // prvok, za ktorý sa ťahá
+
+function dragDelta(rawDx, rawDy) {
+  const hasRoom = dragInitialPositions.some(p => p.type === 'room');
+  const anchor = dragInitialPositions.find(p => p.id === dragAnchorId) || dragInitialPositions[0];
+  // miestnosti sa posúvajú po 50 cm, samotné prvky po 10 cm; výsledok je vždy na mriežke 10 cm
+  const step = (start, raw) => {
+    if (raw === 0) return 0;
+    return hasRoom ? snapTo(start, DEVICE_SNAP) - start + snapTo(raw, ROOM_SNAP) : snapTo(start + raw, DEVICE_SNAP) - start;
+  };
+  // nikto z výberu nevyjde mimo plochy
+  const minX = Math.min(...dragInitialPositions.map(p => p.x)), minY = Math.min(...dragInitialPositions.map(p => p.y));
+  return { dx: Math.max(-minX, step(anchor.x, rawDx)), dy: Math.max(-minY, step(anchor.y, rawDy)) };
+}
+
 function setupCanvasEvents() {
   const canvas = document.getElementById('canvas');
   const drawCanvas = document.getElementById('draw-layer');
@@ -412,8 +429,9 @@ function setupCanvasEvents() {
     }
 
     if (resizedDevice) {
-      resizedDevice.w = Math.max(20, Math.round((x - resizedDevice.x) / DEVICE_SNAP) * DEVICE_SNAP);
-      resizedDevice.h = Math.max(20, Math.round((y - resizedDevice.y) / DEVICE_SNAP) * DEVICE_SNAP);
+      // na mriežku sa prichytáva pravý a dolný okraj
+      resizedDevice.w = Math.max(20, snapTo(x, DEVICE_SNAP) - resizedDevice.x);
+      resizedDevice.h = Math.max(20, snapTo(y, DEVICE_SNAP) - resizedDevice.y);
       renderCanvasElements();
       return;
     }
@@ -431,18 +449,22 @@ function setupCanvasEvents() {
       const rawDx = x - dragStartMouseX;
       const rawDy = y - dragStartMouseY;
 
+      // Celý výber sa posúva o rovnaký kus, aby sa prvky neposunuli voči sebe ani voči miestnosti.
+      // Prvok, za ktorý ťaháš, sadne presne na mriežku 10 cm (aj keď na nej predtým nebol).
+      const { dx, dy } = dragDelta(rawDx, rawDy);
+
       dragInitialPositions.forEach(item => {
         if (item.type === 'room') {
           const room = floor.rooms.find(r => r.id === item.id);
           if (room) {
-            room.x = Math.max(0, item.x + Math.round(rawDx / ROOM_SNAP) * ROOM_SNAP);
-            room.y = Math.max(0, item.y + Math.round(rawDy / ROOM_SNAP) * ROOM_SNAP);
+            room.x = Math.max(0, item.x + dx);
+            room.y = Math.max(0, item.y + dy);
           }
         } else if (item.type === 'device') {
           const dev = floor.devices.find(d => d.id === item.id);
           if (dev) {
-            dev.x = Math.max(0, item.x + Math.round(rawDx / DEVICE_SNAP) * DEVICE_SNAP);
-            dev.y = Math.max(0, item.y + Math.round(rawDy / DEVICE_SNAP) * DEVICE_SNAP);
+            dev.x = Math.max(0, item.x + dx);
+            dev.y = Math.max(0, item.y + dy);
           }
         }
       });
@@ -519,6 +541,7 @@ function setupCanvasEvents() {
       }
 
       isDraggingSelection = true;
+      dragAnchorId = id;
       dragStartMouseX = clickX;
       dragStartMouseY = clickY;
       dragInitialPositions = [];
@@ -776,16 +799,20 @@ function rotateSelected() {
       const centerX = dev.x + oldW / 2;
       const centerY = dev.y + oldH / 2;
 
+      const oldSide = isReaderDoor(dev) ? readerSideOf(dev) : null; // ešte pred výmenou rozmerov
+
       dev.w = oldH;
       dev.h = oldW;
-      dev.x = Math.max(0, Math.round((centerX - dev.w / 2) / DEVICE_SNAP) * DEVICE_SNAP);
-      dev.y = Math.max(0, Math.round((centerY - dev.h / 2) / DEVICE_SNAP) * DEVICE_SNAP);
+      // striedavo nadol a nahor, aby sa prvok po otočení tam a späť vrátil na to isté miesto
+      const round = (dev.rotation || 0) % 180 === 0 ? Math.floor : Math.ceil;
+      dev.x = Math.max(0, round((centerX - dev.w / 2) / DEVICE_SNAP) * DEVICE_SNAP);
+      dev.y = Math.max(0, round((centerY - dev.h / 2) / DEVICE_SNAP) * DEVICE_SNAP);
       dev.rotation = ((dev.rotation || 0) + 90) % 360;
-      if (isReaderDoor(dev)) {
+      if (oldSide) {
         // otočenie o 90° v smere hodín: čítačka ide s dverami
         const next = { top: 'right', right: 'bottom', bottom: 'left', left: 'top' };
-        dev.readerSide = next[readerSideOf(dev)];
-        autoReaderSide(getActiveFloor(), dev);
+        dev.readerSide = next[oldSide];
+        dev.readerManual = true;
       }
     }
   });
@@ -821,7 +848,8 @@ function duplicateSelected() {
 
 function setupKeyboardShortcuts() {
   window.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    // pri písaní do poľa skratky nefungujú; po kliknutí na zaškrtávacie políčko áno
+    if (e.target.tagName === 'SELECT' || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
 
     if (e.key === 'Delete') {
       deleteSelected();

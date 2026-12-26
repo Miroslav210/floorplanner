@@ -59,13 +59,14 @@ function isGlassWall(d) {
 
 // Strana, kde je čítačka (vonkajšia strana dverí): top / bottom / left / right
 function readerSideOf(d) {
-  if (d.readerSide) return d.readerSide;
-  return (d.w || 40) >= (d.h || 40) ? 'bottom' : 'right';
+  const horizontal = (d.w || 40) >= (d.h || 40);
+  const sides = horizontal ? ['bottom', 'top'] : ['right', 'left'];
+  return sides.includes(d.readerSide) ? d.readerSide : sides[0];
 }
 
 // Po presune/otočení: čítačka ide na stranu mimo miestnosti (do chodby), ak sa to dá jednoznačne určiť
 function autoReaderSide(floor, d) {
-  if (!floor || !isReaderDoor(d)) return;
+  if (!floor || !isReaderDoor(d) || d.readerManual) return; // stranu zvolenú ručne nemeníme
   const w = d.w || 40, h = d.h || 40, cx = d.x + w / 2, cy = d.y + h / 2, o = 30;
   const inRoom = (x, y) => (floor.rooms || []).some(r => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h);
   const [a, b] = w >= h ? [['top', cx, cy - o], ['bottom', cx, cy + o]] : [['left', cx - o, cy], ['right', cx + o, cy]];
@@ -307,7 +308,11 @@ function renderCanvasElements() {
     }
 
     devEl.appendChild(inner);
-    if (isReaderDoor(d)) devEl.appendChild(createReaderBadge(d));
+    if (isReaderDoor(d)) {
+      // oranžový pruh aj ikona dverí sa otáčajú podľa strany s čítačkou
+      devEl.classList.add('reader-door', `reader-${readerSideOf(d)}`);
+      devEl.appendChild(createReaderBadge(d));
+    }
 
     const devResize = document.createElement('div');
     devResize.className = 'device-resize-handle';
