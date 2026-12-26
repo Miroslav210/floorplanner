@@ -1,0 +1,92 @@
+/* Enterprise Network CAD – podstránka Cenová ponuka */
+body.cenova { height: auto; min-height: 100vh; overflow: visible; }
+.cenova header { position: sticky; top: 0; }
+.cenova .ponuka, .cenova .ponuka * { user-select: text; }
+.cenova button, .cenova button * { user-select: none; }
+.cenova button, .cenova input, .cenova select { font-family: inherit; }
+[hidden] { display: none !important; }
+
+.ponuka { width: 100%; max-width: 1240px; margin: 0 auto; padding: 24px 20px 48px; font-size: 14px; line-height: 1.45; }
+.ponuka a { color: var(--accent-blue); }
+.ponuka small { display: block; font-size: 12px; color: var(--text-secondary); }
+.ponuka :focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+
+/* --- súhrn --- */
+.suhrn { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 32px; align-items: center; margin-bottom: 24px; }
+.suhrn h2 { font-size: 24px; line-height: 1.2; margin-bottom: 14px; }
+.suhrn-text p { color: var(--text-secondary); }
+.suhrn-text .velka-suma { font-size: 52px; line-height: 1.15; font-weight: 700; color: var(--text-main); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.skupiny { display: grid; gap: 2px; }
+.skupina { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; width: 100%; padding: 6px 10px; border-color: transparent; background: none; font-size: 14px; text-align: left; white-space: normal; }
+.skupina.active { background: var(--card-bg); border-color: var(--accent-blue); }
+.sk-nazov { justify-self: start; }
+.sk-suma { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sk-pas { grid-column: 1 / -1; width: 100%; height: 7px; border-radius: 4px; background: var(--border-subtle); overflow: hidden; }
+.sk-pas i { display: block; height: 100%; border-radius: 4px; background: var(--accent-blue); }
+
+/* --- filtre --- */
+.filtre { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.filtre input[type="search"] { flex: 1 1 280px; min-width: 0; height: 40px; padding: 0 12px; font-size: 16px; border: 1px solid var(--panel-border); border-radius: 6px; background: var(--card-bg); color: var(--text-main); }
+.filtre select { width: auto; height: 40px; padding: 0 8px; font-size: 14px; border: 1px solid var(--panel-border); border-radius: 6px; background: var(--card-bg); color: var(--text-main); }
+.filtre .tab-btn { height: 40px; padding: 0 12px; font-size: 14px; border-radius: 6px; }
+.filtre .dan { display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 4px; font-size: 14px; cursor: pointer; }
+.filtre .dan input { width: 18px; height: 18px; }
+.vysledok { display: flex; align-items: center; gap: 10px; min-height: 30px; margin: 10px 0; font-weight: 600; }
+.vysledok button { font-size: 13px; }
+
+/* --- tabuľka --- */
+.ponuka-tab { width: 100%; border-collapse: collapse; background: var(--panel-bg); border: 1px solid var(--panel-border); }
+.ponuka-tab thead th { padding: 8px 10px; font-size: 13px; text-align: left; color: var(--text-secondary); border-bottom: 1px solid var(--panel-border); white-space: nowrap; }
+.ponuka-tab td { padding: 9px 10px; vertical-align: top; border-top: 1px solid var(--border-subtle); }
+.ponuka-tab .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ponuka-tab .pol { width: 44%; }
+.ponuka-tab .pol b, .ponuka-tab .pol span { display: block; }
+.ponuka-tab .sum { font-weight: 700; }
+.ponuka-tab .nadpis th { padding: 9px 10px; background: var(--input-bg); border-top: 1px solid var(--panel-border); text-align: left; font-size: 15px; }
+.ponuka-tab .nadpis b { float: right; font-variant-numeric: tabular-nums; }
+.ponuka-tab .prazdne { padding: 28px 10px; text-align: center; color: var(--text-secondary); }
+.ponuka-tab[data-pobocka="A"] th.num:nth-child(4), .ponuka-tab[data-pobocka="A"] td.ks:nth-child(4),
+.ponuka-tab[data-pobocka="B"] th.num:nth-child(3), .ponuka-tab[data-pobocka="B"] td.ks:nth-child(3) { display: none; }
+.stav.odhad { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 13px; font-weight: 600; background: var(--dims-bg); border: 1px solid var(--dims-border); color: var(--dims-text); }
+
+/* --- spodok --- */
+.spodok { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 28px; }
+.spodok h3 { font-size: 16px; margin-bottom: 8px; }
+.spodok ul { padding: 0; }
+.nieje { list-style: disc; padding-left: 18px !important; }
+.nieje li { margin-bottom: 4px; }
+.poznamky p { margin-bottom: 8px; color: var(--text-secondary); }
+.mesacne { list-style: none; }
+.mesacne li { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-top: 1px solid var(--panel-border); }
+.mesacne li:first-child { border-top: 0; padding-top: 0; }
+.mesacne span { display: block; font-size: 13px; color: var(--text-secondary); }
+.mesacne .m-cena { flex: none; text-align: right; }
+.mesacne .m-cena > b { display: block; }
+.mesacne .stav.odhad { display: inline-block; color: var(--dims-text); }
+
+@media (max-width: 900px) {
+  .suhrn, .spodok { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+}
+@media (max-width: 760px) {
+  .ponuka { padding: 16px 12px 36px; }
+  .cenova header { position: static; }
+  .cenova .brand, .page-switcher { flex-wrap: wrap; }
+  .suhrn-text .velka-suma { font-size: 42px; }
+  .ponuka-tab thead { display: none; }
+  .ponuka-tab, .ponuka-tab tbody, .ponuka-tab tr, .ponuka-tab .nadpis th { display: block; }
+  .ponuka-tab tr:not(.nadpis) { padding: 10px; border-top: 1px solid var(--panel-border); }
+  .ponuka-tab td, .ponuka-tab .pol { display: flex; justify-content: space-between; gap: 12px; width: auto; padding: 2px 0; border: 0; text-align: right; }
+  .ponuka-tab .pol { display: block; text-align: left; padding-bottom: 6px; }
+  .ponuka-tab td[data-l]::before { content: attr(data-l); color: var(--text-secondary); font-weight: 400; }
+  .ponuka-tab td.num small { display: none; }
+}
+
+@media print {
+  @page { size: A4 landscape; margin: 12mm; }
+  body.cenova { background: #fff; }
+  .cenova header, .filtre, .vysledok button { display: none; }
+  .ponuka { max-width: none; padding: 0; font-size: 10.5pt; }
+  .ponuka-tab tr, .spodok > div { break-inside: avoid; }
+  .ponuka-tab .nadpis { break-after: avoid; }
+  .sk-pas i, .ponuka-tab .nadpis th, .stav.odhad { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}

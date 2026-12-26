@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enterprise Network CAD - Cenová ponuka</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/cenova.css">
+  <script>
+    try { document.documentElement.dataset.theme = localStorage.getItem('fp-theme') || 'light'; } catch (e) { document.documentElement.dataset.theme = 'light'; }
+  </script>
+</head>
+<body class="cenova">
+  <header>
+    <div class="brand">
+      <h1>Enterprise Network CAD</h1>
+      <div class="page-switcher">
+        <a href="index.html" class="page-tab">1. 2D Pôdorys</a>
+        <a href="kabelaz.html" class="page-tab">2. Kabeláž</a>
+        <a href="3d.html" class="page-tab">3. 3D</a>
+        <span class="page-tab active">4. Cenová ponuka</span>
+      </div>
+    </div>
+    <div class="header-right">
+      <button class="secondary" id="csvBtn" title="Vybrané položky ako tabuľka pre Excel">CSV pre Excel</button>
+      <button class="secondary" id="tlacBtn" title="Vytlačiť alebo uložiť ako PDF">Tlač / PDF</button>
+      <button class="secondary theme-toggle" id="themeToggleBtn" title="Svetlý / tmavý režim" aria-label="Svetlý / tmavý režim">🌙</button>
+    </div>
+  </header>
+
+  <main class="ponuka">
+    <section class="suhrn">
+      <div class="suhrn-text">
+        <h2>Cenová ponuka siete NEXUS</h2>
+        <p id="sumaPopis">Počítam…</p>
+        <p class="velka-suma" id="sumaCelkom">&nbsp;</p>
+        <p id="sumaDetail">&nbsp;</p>
+      </div>
+      <div class="skupiny" id="skupiny" aria-label="Suma podľa skupín, klikom sa vyfiltruje"></div>
+    </section>
+
+    <section class="filtre" aria-label="Vyhľadávanie a filtre">
+      <input type="search" id="hladat" placeholder="Hľadať: switch, kamera, Dell, repasované…" aria-label="Hľadať v ponuke" autocomplete="off" />
+      <div class="tabs-container" id="pobockaTabs" aria-label="Pobočka"></div>
+      <select id="stavFilter" aria-label="Pôvod ceny">
+        <option value="all">Všetky ceny</option>
+        <option value="zdroj">Len ceny zo zdroja</option>
+        <option value="odhad">Len odhady</option>
+      </select>
+      <select id="zoradit" aria-label="Zoradenie">
+        <option value="skupiny">Podľa skupín</option>
+        <option value="cena">Od najdrahšej</option>
+      </select>
+      <label class="dan"><input type="checkbox" id="dan" /> s daňou</label>
+    </section>
+    <p class="vysledok"><span id="vysledok" aria-live="polite"></span> <button type="button" id="zrusit" hidden>Zrušiť filtre</button></p>
+
+    <table class="ponuka-tab">
+      <thead id="hlavicka"></thead>
+      <tbody id="telo"></tbody>
+    </table>
+
+    <section class="spodok">
+      <div>
+        <h3>Mesačné platby</h3>
+        <ul class="mesacne" id="mesacne"></ul>
+      </div>
+      <div>
+        <h3>Čo v cene nie je</h3>
+        <ul class="nieje" id="nieJe"></ul>
+      </div>
+      <div class="poznamky">
+        <h3>Ako vznikli čísla</h3>
+        <p>Množstvá sa počítajú z pôdorysu (<span id="zdrojNavrhu"></span>), ceny boli vyhľadané <span id="datumCien"></span>. Pri položke je dátum, z ktorého cena je. Kde ho stránka neukázala, je to napísané.</p>
+        <p>Cisco zariadenia z návrhu sú staršie modely, preto sú väčšinou repasované alebo použité a predajcovia ich majú len pár kusov.</p>
+        <p>Daň z predaja: <span id="danPopis"></span>. Ráta sa zjednodušene len z tovaru, nie z práce.</p>
+        <p>Školský projekt, nie záväzná ponuka.</p>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/cenova/app.js"></script>
+</body>
+</html>
